@@ -15,7 +15,7 @@ class ReachAvoidSet:
     given a parameters file and a target set X_T.
     """
 
-    def __init__(self, params_file: str, q_start: np.ndarray, q_end: np.ndarray, reachAvoidSet = None, debug: bool = False):
+    def __init__(self, params_file: str, q_s: Callable, path_type: str, reachAvoidSet = None, debug: bool = False):
         """
         Initialises the class by loading the system parameters and initilising the dynamics, simulator and reachability classes.
 
@@ -57,8 +57,8 @@ class ReachAvoidSet:
                 max_tau,
             ) = HelperFunctions.load_parameters_from_file(params_file)
             # Convert degrees to radians for joint angles
-            q_start_rad = np.deg2rad(q_start)
-            q_end_rad = np.deg2rad(q_end)
+            q_start_rad = np.deg2rad(q_s(0))
+            q_end_rad = np.deg2rad(q_s(0))
             
             if self._debug:
                 print("\n--- Loaded Parameters ---")
@@ -71,9 +71,6 @@ class ReachAvoidSet:
                 print("Max Torques (max_tau):", max_tau)
 
             # Check Lipschitz continuity
-            # The path equation
-            q_s_dot_path = q_end_rad - q_start_rad
-            q_s = lambda s: q_start_rad + s * q_s_dot_path
             # Check Lipschitz continuity of the path
             lipschitz = HelperFunctions.is_lipschitz_continuous(q_s)
             # If the path is not Lipschitz continuous, raise an error as the algorithm relies on this property
@@ -83,7 +80,7 @@ class ReachAvoidSet:
             self.lipschitz_const = lipschitz[1]
 
             # Robot Dynamics and Simulator
-            self._robot_dynamics = ManipulatorDynamics(m, L, q_start_rad, q_end_rad, robot_type)
+            self._robot_dynamics = ManipulatorDynamics(m, L, q_s, path_type, robot_type)
             self.simulator = Simulator(min_tau, max_tau, self._robot_dynamics, self._debug)
 
             # Compute the VLC, V_u and V_l and the boundary functions C_u(x1) and C_l(x1)

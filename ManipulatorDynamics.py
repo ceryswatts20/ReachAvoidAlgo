@@ -1,4 +1,5 @@
 import math
+from typing import Callable
 import numpy as np
 
 """
@@ -12,13 +13,12 @@ class ManipulatorDynamics:
     Initialises the ManipulatorDynamics class with link masses, lengths,
     and start/end joint angles in radians.
     """
-    def __init__(self, m, L, q_start_rad, q_end_rad, type_of_dynamics):
+    def __init__(self, m, L, q_s: Callable, path_type: str, type_of_dynamics: str):
         
         self.m = m
         self.L = L
-        # Ensure q_start and q_end are column vectors
-        self.q_start = q_start_rad.reshape(-1, 1)
-        self.q_end = q_end_rad.reshape(-1, 1)
+        self.q_s = q_s
+        self.path_type = path_type
         self.type_of_dynamics = type_of_dynamics
         
     """
@@ -94,18 +94,21 @@ class ManipulatorDynamics:
     """
     def get_2_rev_dynamics(self, s: float, sdot: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         # Paramterized joint positions and velocities
-        q_s_dot_path = self.q_end - self.q_start
-        q_s = self.q_start + s * q_s_dot_path
-        qdot = q_s_dot_path * sdot
+        if self.path_type == "linear":
+            q_start = self.q_s(0)
+            q_end = self.q_s(1)
+            q_s_dot_path = q_end - q_start
+            q = q_start + s * q_s_dot_path
+            qdot = q_s_dot_path * sdot
         
         if self.type_of_dynamics == '2rev_no_g':
-            M = self._mass_matrix_2_rev_no_grav(q_s)
-            c = self._c_vector_2_rev_no_grav(q_s, qdot)
+            M = self._mass_matrix_2_rev_no_grav(q)
+            c = self._c_vector_2_rev_no_grav(q, qdot)
             g = np.zeros((2, 1))
         elif self.type_of_dynamics == '2rev_g':
-            M = self._mass_matrix_2_rev(q_s)
-            c = self._c_vector_2_rev(q_s, qdot)
-            g = self._gravitational_vector_2_rev(q_s)
+            M = self._mass_matrix_2_rev(q)
+            c = self._c_vector_2_rev(q, qdot)
+            g = self._gravitational_vector_2_rev(q)
         else:
             raise ValueError(f"Unknown dynamics type: {self.type_of_dynamics}")
 

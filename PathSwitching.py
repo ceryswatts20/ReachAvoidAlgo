@@ -305,8 +305,8 @@ if __name__ == "__main__":
         print(f"switched path: {switched_path}")
         
         # Calculate the reach-avoid set for given paths - used to create path segment target sets
-        reachAvoidSetA = ReachAvoidSet("parameters.txt", qA_start, qA_end, debug=True)
-        reachAvoidSetB = ReachAvoidSet("parameters.txt", qB_start, qB_end, debug=True)
+        reachAvoidSetA = ReachAvoidSet("parameters.txt", qA_start, qA_end)
+        reachAvoidSetB = ReachAvoidSet("parameters.txt", qB_start, qB_end)
         reachAvoidSetC = ReachAvoidSet("parameters.txt", qCs(0), qCs(1))
         lipschitz_A = reachAvoidSetA.lipschitz_const
         lipschitz_B = reachAvoidSetB.lipschitz_const
