@@ -30,7 +30,8 @@ if __name__ == "__main__":
         lipschitz = HelperFunctions.is_lipschitz_continuous(q_s)
         # If the path is Lipschitz continuous, print the constant
         if lipschitz[0]:
-            print(f"The path is Lipschitz continuous with constant L = {lipschitz[1]:.4f}")
+            lipschitz_constant = lipschitz[1]
+            print(f"The path is Lipschitz continuous with constant L = {lipschitz_constant:.4f}")
         else:
             # Raise an error if the path is not Lipschitz continuous, as the algorithm relies on this property
             raise ValueError("Path is not Lipschitz continuous.")
@@ -50,23 +51,13 @@ if __name__ == "__main__":
         
         print("\nCreating computable functions C_u(x1) and C_l(x1)...")
         poly_degree = 10
-        C_u, C_u_coeffs = Simulator.create_constrained_polynomial(x1_star, V_u, degree=poly_degree)
-        # Use the Lipschitz constant to calculate a safety margin that accounts for the gap between the polynomial approx and the true VLC. This is a conservative estimate of how much the function values could change between the sampled points, which helps ensure that our computed boundaries are safe.
-        safety_diff = lipschitz[1]* (x1_star[1] - x1_star[0]) / 2
-        print(f"Safety margin: {safety_diff}")
-        # Subtract safety margin from the constant term of the polynomial to ensure C_u is below the upper boundary by at least the safety margin
-        C_u_coeffs_adjusted = C_u_coeffs.copy()
-        C_u_coeffs_adjusted[-1] -= safety_diff
-        # Create the adjusted C_u function with the safety margin
-        C_u = lambda x1: np.polyval(C_u_coeffs_adjusted, x1)
+        C_u, C_u_coeffs = simulator.create_boundary_function(V_u, True, lipschitz_constant, x1_star, degree=poly_degree)
         C_l = lambda x1: np.zeros_like(x1)
         C_l_coeffs = np.zeros(poly_degree + 1)
-        
-        print(f"Cu coefficients: {C_u_coeffs}")
-        print(f"Cu coefficients with safety margin: {C_u_coeffs_adjusted}")
+
         
         print("\n--- Finding roots of S(x) on the boundaries ---")
-        reach_calc = ReachabilityCalculator(C_u, C_l, simulator, C_u_coeffs_adjusted, C_l_coeffs)
+        reach_calc = ReachabilityCalculator(C_u, C_l, simulator, C_u_coeffs, C_l_coeffs)
         roots = reach_calc.find_S_roots(x1_star)
         
         print("\n--- Generating Partition I ---")
