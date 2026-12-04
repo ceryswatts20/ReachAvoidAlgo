@@ -6,152 +6,300 @@ import numpy as np
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
 
-START = np.array([0.0, 0.0])
-END = np.array([10.0, 0.0])
-T = np.linspace(0, 1, 401)
-NOMINAL = START + T[:, None] * (END - START)
+Q_START = np.array([0.0, 0.0])
+Q_END = np.array([10.0, 0.0])
+E2 = np.array([0.0, 1.0])
+OFFSET_LIMIT = 5.0
 
 DEGREES = {"Quadratic": 2, "Cubic": 3}
-DEFAULT_OFFSETS = {
-    2: [(0, 0), (0, 3), (0, 0)],
-    3: [(0, 0), (0, 3), (0, 3), (0, 0)],
-}
+S = np.linspace(0.0, 1.0, 401)
+NOMINAL = (1.0 - S[:, None]) * Q_START + S[:, None] * Q_END
+
+# Only the interior Bernstein basis functions contribute to deformation.
 BASIS = {
     n: np.column_stack(
-        [comb(n, i) * T**i * (1 - T)**(n - i) for i in range(n + 1)]
+        [comb(n, i) * S**i * (1.0 - S) ** (n - i) for i in range(n + 1)]
     )
     for n in DEGREES.values()
 }
 
 
+def vector_text(values):
+    entries = r",\, ".join(f"{value:g}" for value in values)
+    return rf"\left[{entries}\right]^{{\mathsf{{T}}}}"
+
+
+def math_label(parent, lines, *, pady=(0, 0)):
+    style = ttk.Style(parent)
+    background = style.lookup("TFrame", "background") or "#f0f0f0"
+    foreground = style.lookup("TLabel", "foreground") or "#000000"
+
+    def rgb(colour):
+        return tuple(channel / 65535 for channel in parent.winfo_rgb(colour))
+
+    count = len(lines)
+    figure = Figure(figsize=(3.4, 0.25 * count), facecolor=rgb(background))
+    texts = [
+        figure.text(
+            0.01,
+            1 - (i + 0.5) / count,
+            line,
+            va="center",
+            fontsize=11,
+            color=rgb(foreground),
+        )
+        for i, line in enumerate(lines)
+    ]
+
+    canvas = FigureCanvasTkAgg(figure, master=parent)
+    widget = canvas.get_tk_widget()
+    widget.pack(anchor="w", pady=pady)
+
+    def set_lines(new_lines):
+        for text, line in zip(texts, new_lines):
+            text.set_text(line)
+        canvas.draw_idle()
+
+    return widget, set_lines
+
+
+def deformed_path(n, q2_controls, scale=1.0):
+    control_points = np.linspace(Q_START, Q_END, n + 1)
+    control_points[1:-1, 1] = q2_controls * (scale if n == 3 else 1.0)
+    return BASIS[n] @ control_points
+
+
 def main():
     root = tk.Tk()
-    root.title("Bernstein Path Deformation")
+    root.title("Normalised Bernstein Path Deformation")
 
     controls = ttk.Frame(root, padding=12)
     controls.pack(side="left", fill="y")
 
     mode = tk.StringVar(value="Quadratic")
-    ttk.Label(controls, text="Polynomial").pack(anchor="w")
+    ttk.Label(controls, text="Bernstein polynomial degree").pack(anchor="w")
     dropdown = ttk.Combobox(
         controls, textvariable=mode, values=list(DEGREES), state="readonly"
     )
     dropdown.pack(fill="x", pady=(2, 12))
 
-    ttk.Label(controls, text="Control-point offsets").pack(anchor="w")
-    fields = ttk.Frame(controls)
-    fields.pack(fill="x", pady=(2, 12))
+    ttk.Label(controls, text="Deformation vector η (Interior control points)").pack(anchor="w")
+    slider_frame = ttk.Frame(controls)
+    slider_frame.pack(fill="x", pady=(2, 12))
 
-    offsets = {
-        n: [tuple(tk.StringVar(value=str(v)) for v in point) for point in points]
-        for n, points in DEFAULT_OFFSETS.items()
+    q2_control_vars = {
+        n: [tk.DoubleVar(value=3.0) for _ in range(n - 1)]
+        for n in DEGREES.values()
     }
+    cubic_scale = tk.DoubleVar(value=1.0)
+    cubic_reference_q2 = None
+    scaled_cubic_q2 = [tk.DoubleVar(), tk.DoubleVar()]
 
-    pinned = tk.BooleanVar(value=False)
-    status = tk.StringVar()
+    math_label(controls,
+        (
+            r"Nominal path · $s\in[0,1]$",
+            r"$\mathbf{q}(s)=(1-s)\mathbf{q}_{\mathrm{start}}"
+            r"+s\mathbf{q}_{\mathrm{end}}$",
+            # r"$\mathbf{q}_{\mathrm{start}}=" + vector_text(Q_START) + "$",
+            # r"$\mathbf{q}_{\mathrm{end}}=" + vector_text(Q_END) + "$",
+        ), pady=(0, 12),
+    )
+    _, set_live_math = math_label(controls, ("",) * 8, pady=(0, 12))
 
     figure = Figure(figsize=(7, 4.5), layout="constrained")
     ax = figure.add_subplot()
-    ax.set(xlabel="x", ylabel="y")
+    ax.set(xlabel=r"$q_1$", ylabel=r"$q_2$", aspect="equal")
     ax.grid(alpha=0.25)
 
-    ax.plot(*NOMINAL.T, color="0.45", linestyle=":", label="Nominal path")
-    (live,) = ax.plot([], [], color="tab:blue", label="Live deformation")
+    lower = np.minimum(Q_START, Q_END)
+    upper = np.maximum(Q_START, Q_END)
+    ax.set_xlim(lower[0] - 0.5, upper[0] + 0.5)
+    ax.set_ylim(lower[1] - OFFSET_LIMIT - 0.5, upper[1] + OFFSET_LIMIT + 0.5)
+
+    ax.plot(*NOMINAL.T, ":", color="0.35", label=r"Nominal $\mathbf{q}(s)$")
+    (live,) = ax.plot(
+        [], [], color="tab:blue",
+        label=r"Deformed path",
+    )
     (reference,) = ax.plot(
-        [], [], "--", color="tab:orange", linewidth=2.5,
-        label="Maximum deformation", visible=False, zorder=3,
+        [], [], "--", color="tab:orange", linewidth=2, visible=False,
+        label=r"Maximum deformation",
+        zorder=3,
     )
 
     canvas = FigureCanvasTkAgg(figure, master=root)
     canvas.get_tk_widget().pack(side="right", fill="both", expand=True)
 
-    def read_path():
+    def current_parameters():
         n = DEGREES[mode.get()]
-        try:
-            points = np.array(
-                [[float(value.get()) for value in point] for point in offsets[n]]
-            )
-        except ValueError:
-            points = None
+        if n == 3 and cubic_reference_q2 is not None:
+            return n, cubic_reference_q2, cubic_scale.get()
 
-        if points is None or not np.isfinite(points).all():
-            status.set("Enter a valid number in each field.")
-            return None
-
-        status.set("")
-        return NOMINAL + BASIS[n] @ points
-
-    def redraw():
-        ax.relim(visible_only=True)
-        ax.autoscale_view()
-        visible = [line for line in ax.lines if line.get_visible()]
-        ax.legend(handles=visible, loc="best")
-        canvas.draw_idle()
+        q2_controls = np.array([value.get() for value in q2_control_vars[n]])
+        return n, q2_controls, 1.0
 
     def update_live(*_):
-        path = read_path()
-        if path is not None:
-            live.set_data(*path.T)
-            redraw()
+        n, q2_controls, scale = current_parameters()
+        live.set_data(*deformed_path(n, q2_controls, scale).T)
 
-    def rebuild_fields(*_):
-        for widget in fields.winfo_children():
+        cubic_locked = n == 3 and cubic_reference_q2 is not None
+        arguments = r"s,\boldsymbol{\eta}"
+        scale_formula = ""
+
+        if cubic_locked:
+            for slider_value, q2 in zip(scaled_cubic_q2, q2_controls):
+                slider_value.set(scale * q2)
+            arguments += r",\lambda"
+            scale_formula = rf"$\lambda={scale:.2f}$"
+
+        path = rf"\tilde{{\mathbf{{q}}}}({arguments})"
+
+        if n == 3:
+            c1 = r"C_1(\lambda)" if cubic_locked else "C_1"
+            c2 = r"C_2(\lambda)" if cubic_locked else "C_2"
+            path_lines = (
+                rf"${path}=(1-s)^3 C_0$",
+                rf"$\quad + 3s(1-s)^2 {c1} + 3s^2(1-s) {c2}$",
+                r"$\quad + s^3 C_3$",
+            )
+            control_formula = (
+                r"$C_i(\lambda)=(q_{1,i},\,\lambda q_{2,i})^\mathsf{T},"
+                r"\quad i=1,2$"
+                if cubic_locked
+                else r"$C_i=(q_{1,i},\,q_{2,i})^\mathsf{T},\quad i=1,2$"
+            )
+        else:
+            path_lines = (
+                rf"${path}=(1-s)^2 C_0$",
+                r"$\quad + 2s(1-s) C_1$",
+                r"$\quad + s^2 C_2$",
+            )
+            control_formula = r"$C_1=(q_{1,1},\,q_{2,1})^\mathsf{T}$"
+
+        set_live_math(
+            (
+                r"Deformed path · $s\in[0,1]$",
+                *path_lines,
+                rf"$C_0=\mathbf{{q}}_{{\mathrm{{start}}}},\quad"
+                rf"C_{n}=\mathbf{{q}}_{{\mathrm{{end}}}}$",
+                control_formula,
+                r"$\boldsymbol{\eta}=" + vector_text(q2_controls) + "$",
+                scale_formula,
+            )
+        )
+        canvas.draw_idle()
+
+    def rebuild_sliders(*_):
+        for widget in slider_frame.winfo_children():
             widget.destroy()
 
-        ttk.Label(fields, text="Point").grid(row=0, column=0, sticky="w")
-        ttk.Label(fields, text="Δx").grid(row=0, column=1)
-        ttk.Label(fields, text="Δy").grid(row=0, column=2)
+        def add_slider(label, value, lower, upper, step, *, locked=False):
+            math_label(slider_frame, (label,))
+            tk.Scale(
+                slider_frame,
+                variable=value,
+                from_=lower,
+                to=upper,
+                resolution=step,
+                digits=5 if locked else 0,
+                orient="horizontal",
+                length=220,
+                state="disabled" if locked else "normal",
+                command=None if locked else update_live,
+            ).pack(anchor="w")
 
-        for i, point in enumerate(offsets[DEGREES[mode.get()]]):
-            ttk.Label(fields, text=f"P{i}").grid(row=i + 1, column=0, sticky="w")
-            for col, value in enumerate(point, start=1):
-                ttk.Entry(fields, textvariable=value, width=8).grid(
-                    row=i + 1, column=col, padx=3, pady=2
+        n = DEGREES[mode.get()]
+        cubic_locked = n == 3 and cubic_reference_q2 is not None
+
+        if cubic_locked:
+            for i, value in enumerate(scaled_cubic_q2, start=1):
+                add_slider(
+                    rf"$C_{i}(\lambda)$: scaled $q_{{2,{i}}}$",
+                    value,
+                    -OFFSET_LIMIT,
+                    OFFSET_LIMIT,
+                    -1,  # Don't round scaled values to the editable step.
+                    locked=True,
                 )
+            add_slider(r"Cubic scale $\lambda$", cubic_scale, 0.0, 1.0, 0.01)
+        else:
+            for i, value in enumerate(q2_control_vars[n], start=1):
+                add_slider(
+                    rf"$C_{i}$: unscaled $q_{{2,{i}}}$",
+                    value,
+                    -OFFSET_LIMIT,
+                    OFFSET_LIMIT,
+                    0.1,
+                )
+
+        # A quadratic replacement must not unlock the cubic controls.
+        if n == 3:
+            replace_button.pack_forget()
+        else:
+            replace_button.pack(
+                after=maximum_checkbox, anchor="w", pady=(4, 4)
+            )
+            can_replace = pinned.get() and cubic_reference_q2 is None
+            replace_button.state(["!disabled"] if can_replace else ["disabled"])
 
         update_live()
 
-    def save_reference():
-        path = read_path()
-        if path is None:
-            if not reference.get_visible():
-                pinned.set(False)
-            return
+    pinned = tk.BooleanVar(value=False)
 
-        reference.set_data(*path.T)
-        reference.set_visible(True)
-        replace_button.state(["!disabled"])
-        redraw()
+    def update_legend():
+        visible_lines = [line for line in ax.lines if line.get_visible()]
+        ax.legend(handles=visible_lines, loc="upper right")
+        canvas.draw_idle()
 
-    def toggle_reference():
+    def update_reference():
+        nonlocal cubic_reference_q2
+
         if pinned.get():
-            save_reference()
-        else:
-            reference.set_visible(False)
-            replace_button.state(["disabled"])
-            redraw()
+            n, q2_controls, _ = current_parameters()
+            if n != 3 and cubic_reference_q2 is not None:
+                return
 
-    ttk.Checkbutton(
+            if n == 3:
+                cubic_reference_q2 = q2_controls.copy()
+                cubic_scale.set(1.0)
+
+            reference.set_data(*deformed_path(n, q2_controls, 1.0).T)
+            reference.set_visible(True)
+            set_reference_math(
+                (
+                    f"Pinned reference: {mode.get()}",
+                    r"$\boldsymbol{\eta}_{\mathrm{ref}}="
+                    + vector_text(q2_controls)
+                    + "$",
+                )
+            )
+            reference_label.pack(anchor="w")
+        else:
+            cubic_reference_q2 = None
+            reference.set_visible(False)
+            reference_label.pack_forget()
+
+        rebuild_sliders()
+        update_legend()
+
+    maximum_checkbox = ttk.Checkbutton(
         controls,
         text="Maximum deformation",
         variable=pinned,
-        command=toggle_reference,
-    ).pack(anchor="w")
+        command=update_reference,
+    )
+    maximum_checkbox.pack(anchor="w")
 
     replace_button = ttk.Button(
-        controls, text="Replace reference", command=save_reference
+        controls, text="Replace reference", command=update_reference
     )
-    replace_button.pack(anchor="w", pady=(4, 8))
     replace_button.state(["disabled"])
-    ttk.Label(controls, textvariable=status, wraplength=190).pack(anchor="w")
+    reference_label, set_reference_math = math_label(controls, ("", ""))
+    reference_label.pack_forget()
 
-    for points in offsets.values():
-        for point in points:
-            for value in point:
-                value.trace_add("write", update_live)
-
-    dropdown.bind("<<ComboboxSelected>>", rebuild_fields)
-    rebuild_fields()
+    dropdown.bind("<<ComboboxSelected>>", rebuild_sliders)
+    rebuild_sliders()
+    update_legend()
     root.mainloop()
 
 
