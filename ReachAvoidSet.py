@@ -89,7 +89,6 @@ class ReachAvoidSet:
                 print("Min Torques (min_tau):", min_tau)
                 print("Max Torques (max_tau):", max_tau)
 
-            # Check Lipschitz continuity
             # Check Lipschitz continuity of the path
             lipschitz = HelperFunctions.is_lipschitz_continuous(self.q_s)
             # If the path is not Lipschitz continuous, raise an error as the algorithm relies on this property

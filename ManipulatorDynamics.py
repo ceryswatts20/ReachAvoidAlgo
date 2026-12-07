@@ -1,5 +1,5 @@
 import math
-from typing import Callable
+from typing import Callable, Literal
 import numpy as np
 
 """
@@ -13,7 +13,7 @@ class ManipulatorDynamics:
     Initialises the ManipulatorDynamics class with link masses, lengths,
     and start/end joint angles in radians.
     """
-    def __init__(self, m, L, q_s: Callable, path_type: str, type_of_dynamics: str):
+    def __init__(self, m, L, q_s: Callable, path_type: Literal["linear"], type_of_dynamics: str):
         
         self.m = m
         self.L = L
