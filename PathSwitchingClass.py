@@ -1,5 +1,5 @@
 from os import path
-from typing import Callable, Dict
+from typing import Callable, Dict, Literal
 import numpy as np
 import matplotlib.pyplot as plt
 
@@ -20,13 +20,23 @@ class PathSwitching:
         end: np.ndarray,
         qAs: Callable,
         qBs: Callable,
+        angle_unit: Literal["degrees", "radians"],
         debug: bool = False,
     ):
+        
+        if angle_unit not in ("degrees", "radians"):
+            raise ValueError("angle_unit must be 'degrees' or 'radians'.")
+        
         self.start = start
         self.end = end
-        self.qAs = qAs
-        self.qBs = qBs
         self._debug = debug
+        
+        if angle_unit == "radians":
+            self.qAs = qAs
+            self.qBs = qBs
+        else:
+            self.qAs = lambda s: np.deg2rad(qAs(s))
+            self.qBs = lambda s: np.deg2rad(qBs(s))
 
     def findX1(self, qStart, qEnd, p, theta=np.array([0, 0])):
         direction = qEnd - qStart
@@ -153,10 +163,9 @@ class SwitchedPathPlanner:
 
     def __init__(
         self,
-        qA_start: np.ndarray,
-        qA_end: np.ndarray,
-        qB_start: np.ndarray,
-        qB_end: np.ndarray,
+        qAs: Callable,
+        qBs: Callable,
+        angle_unit: Literal["degrees", "radians"],
         path_types: list[str],
         switching_waypoints: list[np.ndarray],
         theta_A: np.ndarray = None,
@@ -166,34 +175,40 @@ class SwitchedPathPlanner:
         """
         Args:
             qAs: Function mapping [0,1] to points on path A in joint space.
-            qBs: Function mapping [0,1] to points on path B in joint space
-            switching_waypoints: List of waypoints [start, p1, ..., end]
-                defining the switched path.
+            qBs: Function mapping [0,1] to points on path B in joint space.
+            angle_unit: Required input unit for q_s and switching_waypoints: "degrees" or "radians".
+            path_types: List of path types for [path A, path B].
+            switching_waypoints: List of waypoints [start, p1, ..., end defining the switched path.
             theta_A: Optional translation offset for path A segments.
             theta_B: Optional translation offset for path B segments.
             parameters_file: Path to the parameters file for ReachAvoidSet.
         """
         
-        self.qA_start = qA_start
-        self.qA_end = qA_end
-        self.qB_start = qB_start
-        self.qB_end = qB_end
-        self.path_types = path_types
+        if angle_unit not in ("degrees", "radians"):
+            raise ValueError("angle_unit must be 'degrees' or 'radians'.")
         
-        if path_types[0] == "linear":
-            self.qAs = lambda s: qA_start + s * (qA_end - qA_start)
         
-        if path_types[1] == "linear":
-            self.qBs = lambda s: qB_start + s * (qB_end - qB_start)
-        
-        self.waypoints = switching_waypoints
         self.theta_A = theta_A if theta_A is not None else np.array([0, 0])
         self.theta_B = theta_B if theta_B is not None else np.array([0, 0])
+        
+        if angle_unit == "radians":
+            self.qAs = qAs
+            self.qBs = qBs
+            self.waypoints = switching_waypoints
+        else:
+            self.qAs = lambda s: np.deg2rad(qAs(s))
+            self.qBs = lambda s: np.deg2rad(qBs(s))
+            self.waypoints = [np.deg2rad(p) for p in switching_waypoints]
+            self.theta_A = [np.deg2rad(p) for p in theta_A]
+            self.theta_B = [np.deg2rad(p) for p in theta_B]
+            
+        
+        self.path_types = path_types
         self.parameters_file = parameters_file
+        self.angle_unit = angle_unit
 
         self._path_switching = PathSwitching(
-            switching_waypoints[0], switching_waypoints[-1], self.qAs, self.qBs
-        )
+            switching_waypoints[0], switching_waypoints[-1], self.qAs, self.qBs, self.angle_unit)
 
         self.switching_points: list[dict] = []
         self.switched_path: list[list] = []
@@ -228,24 +243,24 @@ class SwitchedPathPlanner:
             # Assign A coordinate
             if i <= 1:
                 self.switching_points[i]["A"] = float(
-                    self._path_switching.findX1(self.qA_start, self.qA_end, p)
+                    self._path_switching.findX1(self.qAs(0), self.qAs(1), p)
                 )
             elif i >= 2 and i <= n - 2:
                 self.switching_points[i]["A"] = float(
                     self._path_switching.findX1(
-                        self.qA_start, self.qA_end, p, self.theta_A
+                        self.qAs(0), self.qAs(1), p, self.theta_A
                     )
                 )
 
             # Assign B coordinate
             if i >= 1 and i <= n - 3:
                 self.switching_points[i]["B"] = float(
-                    self._path_switching.findX1(self.qB_start, self.qB_end, p)
+                    self._path_switching.findX1(self.qBs(0), self.qBs(1), p)
                 )
             elif i >= n - 2:
                 self.switching_points[i]["B"] = float(
                     self._path_switching.findX1(
-                        self.qB_start, self.qB_end, p, self.theta_B
+                        self.qBs(0), self.qBs(1), p, self.theta_B
                     )
                 )
 
@@ -516,15 +531,16 @@ if __name__ == "__main__":
             np.array([189, 81]),
             np.array([256.5, 13.5]),
         ]
-
+        
         planner = SwitchedPathPlanner(
-            qAs = qAs,
-            qBs = qBs,
+            qAs=qAs,
+            qBs=qBs,
+            angle_unit="degrees",
+            path_types=["linear", "linear"],
             switching_waypoints=waypoints,
             theta_A=np.array([108, 0]),
             theta_B=np.array([54, 0]),
-        )
-        planner.run()
+        ).run()
 
     except (FileNotFoundError, ValueError) as e:
         print(f"Exiting due to parameter loading or processing error: {e}")
