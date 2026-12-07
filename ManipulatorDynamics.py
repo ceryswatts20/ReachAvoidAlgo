@@ -95,11 +95,13 @@ class ManipulatorDynamics:
     def get_2_rev_dynamics(self, s: float, sdot: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         # Paramterized joint positions and velocities
         if self.path_type == "linear":
-            q_start = self.q_s(0)
-            q_end = self.q_s(1)
+            # Ensure q_start and q_end are column vectors
+            q_start = self.q_s(0).reshape(-1, 1)
+            q_end = self.q_s(1).reshape(-1, 1)
             q_s_dot_path = q_end - q_start
             q = q_start + s * q_s_dot_path
             qdot = q_s_dot_path * sdot
+            # print(f"q_start: {q_start}, q_end: {q_end}, q_s_dot_path: {q_s_dot_path}, q: {q}, qdot: {qdot}")
         
         if self.type_of_dynamics == '2rev_no_g':
             M = self._mass_matrix_2_rev_no_grav(q)

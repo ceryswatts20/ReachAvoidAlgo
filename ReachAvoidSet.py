@@ -1,4 +1,4 @@
-from typing import Callable, Dict
+from typing import Callable, Dict, Literal
 
 import numpy as np
 import matplotlib.pyplot as plt
@@ -15,19 +15,38 @@ class ReachAvoidSet:
     given a parameters file and a target set X_T.
     """
 
-    def __init__(self, params_file: str, q_s: Callable, path_type: str, reachAvoidSet = None, debug: bool = False):
+    def __init__(
+        self,
+        params_file: str,
+        q_s: Callable,
+        path_type: Literal["linear"] = "linear",
+        reachAvoidSet=None,
+        *,
+        angle_unit: Literal["degrees", "radians"],
+        debug: bool = False,
+    ):
         """
         Initialises the class by loading the system parameters and initilising the dynamics, simulator and reachability classes.
 
         Args:
             params_file: Path to the parameters text file.
+            q_s: Path function returning joint angles in angle_unit.
+            path_type: Type of path, currently only "linear" is supported.
+            reachAvoidSet: Optional ReachAvoidSet instance to reuse boundaries and dynamics.
+            angle_unit: Required input unit for q_s: "degrees" or "radians".
+            debug: If True, prints debug information during computation.
         """
+
+        if angle_unit not in ("degrees", "radians"):
+            raise ValueError("angle_unit must be 'degrees' or 'radians'.")
 
         # Initialise variables to store results
         self._T_star_u_arr = None
         self._T_star_l_arr = None
         self._x_d = None
         self._x_a = None
+        self.path_type = path_type
+        self.angle_unit = angle_unit
         
         self._debug = debug
         
@@ -56,23 +75,23 @@ class ReachAvoidSet:
                 min_tau,
                 max_tau,
             ) = HelperFunctions.load_parameters_from_file(params_file)
-            # Convert degrees to radians for joint angles
-            q_start_rad = np.deg2rad(q_s(0))
-            q_end_rad = np.deg2rad(q_s(0))
+            self.q_s = q_s if angle_unit == "radians" else lambda s: np.deg2rad(q_s(s))
+            q_start = self.q_s(0)
+            q_end = self.q_s(1)
             
             if self._debug:
                 print("\n--- Loaded Parameters ---")
                 print("Robot Type:", robot_type)
                 print("Masses (m):", m)
                 print("Lengths (L):", L)
-                print("Path Start (q_start_rad):", q_start_rad)
-                print("Path End (q_end_rad):", q_end_rad)
+                print("Path Start (q_start):", q_start)
+                print("Path End (q_end):", q_end)
                 print("Min Torques (min_tau):", min_tau)
                 print("Max Torques (max_tau):", max_tau)
 
             # Check Lipschitz continuity
             # Check Lipschitz continuity of the path
-            lipschitz = HelperFunctions.is_lipschitz_continuous(q_s)
+            lipschitz = HelperFunctions.is_lipschitz_continuous(self.q_s)
             # If the path is not Lipschitz continuous, raise an error as the algorithm relies on this property
             if not lipschitz[0]:
                 raise ValueError("Path is not Lipschitz continuous.")
@@ -80,7 +99,7 @@ class ReachAvoidSet:
             self.lipschitz_const = lipschitz[1]
 
             # Robot Dynamics and Simulator
-            self._robot_dynamics = ManipulatorDynamics(m, L, q_s, path_type, robot_type)
+            self._robot_dynamics = ManipulatorDynamics(m, L, self.q_s, path_type, robot_type)
             self.simulator = Simulator(min_tau, max_tau, self._robot_dynamics, self._debug)
 
             # Compute the VLC, V_u and V_l and the boundary functions C_u(x1) and C_l(x1)
@@ -446,17 +465,21 @@ class ReachAvoidSet:
 if __name__ == "__main__":
     q_start = np.array([0, 0])
     q_end = np.array([108, 108])
-    reachAvoidSet = ReachAvoidSet("parameters.txt", q_start, q_end, debug=True)
+    q_s = lambda s: q_start + s * (q_end - q_start)
+    q_s_rad = lambda s: np.deg2rad(q_s(s))
+
+    reachAvoidSet = ReachAvoidSet("parameters.txt", q_s_rad, debug=True, angle_unit="radians")
     
     X_T = [1, 0, 4]
     R_X_T = reachAvoidSet.compute(X_T)
-    reachAvoidSet.plot(True, True, True, True, True)
+    reachAvoidSet.plot(True, True, True, X_T)
 
-    
     qB_start = np.array([0, 108])
     qB_end = np.array([108, 0])
-    reachAvoidSetB = ReachAvoidSet("parameters.txt", qB_start, qB_end, debug=True)
+    qB_s = lambda s: qB_start + s * (qB_end - qB_start)
+    qB_s_rad = lambda s: np.deg2rad(qB_s(s))
+
+    reachAvoidSetB = ReachAvoidSet("parameters.txt", qB_s_rad, debug=True, angle_unit="radians")
     X_Tb = [1, 0.05, 80]
-    #R_X_Tb = reachAvoidSetB.compute(X_Tb)
-    #reachAvoidSetB.plot(True, True, True, True, True)
-    
+    R_X_Tb = reachAvoidSetB.compute(X_Tb)
+    reachAvoidSetB.plot(True, True, True, X_Tb)

@@ -37,7 +37,7 @@ if __name__ == "__main__":
             raise ValueError("Path is not Lipschitz continuous.")
         
         # --- Initialise Dynamics and Simulation ---
-        robot_dynamics = ManipulatorDynamics(m, L, q_start, q_end, robot_type)
+        robot_dynamics = ManipulatorDynamics(m, L, q_s, "linear", robot_type)
         simulator = Simulator(min_tau_loaded, max_tau_loaded, robot_dynamics)
 
         print("\nCalculating Velocity Limit Curve (V_u)...")
@@ -58,12 +58,21 @@ if __name__ == "__main__":
         
         print("\n--- Finding roots of S(x) on the boundaries ---")
         reach_calc = ReachabilityCalculator(C_u, C_l, simulator, C_u_coeffs, C_l_coeffs)
-        roots = reach_calc.find_S_roots(x1_star)
+        roots_lower, roots_upper, roots = reach_calc.find_S_roots(x1_star)
+        if roots:
+            print("Founds roots of S(x) on boundaries at x1 =")
+            for root in roots:
+                print(f" {root:.6f}")
         
         print("\n--- Generating Partition I ---")
         # Initialise lists for intervals
-        I_in, I_out, I = reach_calc.generate_partition_I(roots)
-        for interval in I:
+        I_upper = reach_calc.generate_partition_I(roots_upper, C_u)
+        print("Intervals for upper boundary:")
+        for interval in I_upper[2]:
+            print(f"  [{interval[0]:.6f}, {interval[1]:.6f}]")
+        print("Intervals for lower boundary:")
+        I_lower = reach_calc.generate_partition_I(roots_lower, C_l)
+        for interval in I_lower[2]:
             print(f"  [{interval[0]:.6f}, {interval[1]:.6f}]")
         
         print("\n--- Generating Target Set, X_T ---")
@@ -84,8 +93,8 @@ if __name__ == "__main__":
         # Stopping conditions:
         cross_x_axis = ReachabilityCalculator.event_x2_zero
         cross_y_axis = lambda t, x, x_target=0: ReachabilityCalculator.event_x1_cross(t, x, x_target)
-        cross_Cu = lambda t, x, C_u=C_u: ReachabilityCalculator.event_Cu_cross(t, x, C_u)
-        cross_Cl = lambda t, x, C_l=C_l: ReachabilityCalculator.event_Cl_cross(t, x, C_l)
+        cross_Cu = lambda t, x, C_u=C_u: ReachabilityCalculator.event_cross_boundary(t, x, C_u)
+        cross_Cl = lambda t, x, C_l=C_l: ReachabilityCalculator.event_cross_boundary(t, x, C_l)
         # Stop when any of these events occur
         cross_x_axis.terminal = True
         cross_y_axis.terminal = True
@@ -140,30 +149,30 @@ if __name__ == "__main__":
         Z_l = set()
         
         # If x_a and x_d are on the lower boundary
-        if reach_calc.is_on_lower_boundary(x_a) and reach_calc.is_on_lower_boundary(x_d):
+        if reach_calc.is_on_lower_boundary(x_a, C_l) and reach_calc.is_on_lower_boundary(x_d, C_l):
             print("Both x_a and x_d are on the lower boundary C_l.")
             # Z_l = T_star_l and extended trajectory
-            Z_l = T_star_l.union(reach_calc.extend(C_l, x_d, x_a, 1))
+            Z_l = T_star_l.union(reach_calc.extend(C_l, "lower", I_lower, x_d, x_a, 1))
             Z_u = T_star_u
         # If x_a and x_d are on the upper boundary
-        elif reach_calc.is_on_upper_boundary(x_a) and reach_calc.is_on_upper_boundary(x_d):
+        elif reach_calc.is_on_upper_boundary(x_a, C_u) and reach_calc.is_on_upper_boundary(x_d, C_l):
             print("Both x_a and x_d are on the upper boundary C_u.")
-            Z_u = T_star_u.union(reach_calc.extend(C_u, x_d, x_a, 0))
+            Z_u = T_star_u.union(reach_calc.extend(C_u, "upper", I_upper, x_d, x_a, 0))
             Z_l = T_star_l
         else:
             print("x_a and x_d are on different boundaries.")
             # If x_a is on the lower boundary
-            if reach_calc.is_on_lower_boundary(x_a):
+            if reach_calc.is_on_lower_boundary(x_a, C_l):
                 print("x_a is on the lower boundary C_l.")
-                Z_l = T_star_l.union(reach_calc.extend(C_l, [0, 0], x_a, 1))
+                Z_l = T_star_l.union(reach_calc.extend(C_l, "lower", I_lower, [0, 0], x_a, 1))
             else:
                 print("x_a is not on the lower boundary C_l.")
                 Z_l = T_star_l
             
             # If x_d is on the upper boundary
-            if reach_calc.is_on_upper_boundary(x_d):
+            if reach_calc.is_on_upper_boundary(x_d, C_u):
                 print("x_d is on the upper boundary C_u.")
-                Z_u = T_star_u.union(reach_calc.extend(C_u, [0, 0], x_d, 0))
+                Z_u = T_star_u.union(reach_calc.extend(C_u, "upper", I_upper, [0, 0], x_d, 0))
             else:
                 print("x_d is not on the upper boundary C_u.")
                 Z_u = T_star_u
@@ -253,7 +262,7 @@ if __name__ == "__main__":
                 plt.vlines(x=roots, ymin=0, ymax=C_u(np.array(roots)), colors='green', linestyles='solid', label='Roots of $S(x)$')
             
                 # Shade the intervals
-                for i, interval in enumerate(I_in):
+                for i, interval in enumerate(I_upper[0]):
                     # Extract the start and end of the interval
                     x1_start = interval[1]
                     x1_end = interval[0]
@@ -269,7 +278,7 @@ if __name__ == "__main__":
                     # Fill the region between C_l and C_u for the interval
                     plt.fill_between(x1_fine, C_l(x1_fine), C_u(x1_fine),where=mask, color='lightgreen', alpha=0.1, label=label)
                 
-                for i, interval in enumerate(I_out):
+                for i, interval in enumerate(I_upper[1]):
                     # Extract the start and end of the interval
                     x1_start = interval[1]
                     x1_end = interval[0]

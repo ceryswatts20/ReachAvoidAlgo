@@ -60,9 +60,6 @@ class ReachabilityCalculator:
     The state x must be on either the upper or lower velocity boundary.
     """
     def calculate_S(self, x: np.ndarray, tolerance: float = 1e-6) -> float:
-        """
-        Calculates S(x) based on which boundary the state x lies on.
-        """
         s, s_dot = x
 
         # Check if x is on the upper boundary (V^u)
@@ -242,7 +239,7 @@ class ReachabilityCalculator:
         
         Args:
             x (np.ndarray): The state [x1, x2].
-            boundary (Callable): The upper boundary function C_u(x1) or z_u(1).
+            boundary (Callable): The upper boundary function C_u(x1) or z_u(x1).
             tol (float): Tolerance for checking equality.
             
         Returns:
@@ -267,7 +264,7 @@ class ReachabilityCalculator:
         
         Args:
             x (np.ndarray): The state [x1, x2].
-            boundary (Callable): The lower boundary function C_l(x1) or z_l(1).
+            boundary (Callable): The lower boundary function C_l(x1) or z_l(x1).
             tol (float): Tolerance for checking equality.
             
         Returns:
@@ -427,7 +424,8 @@ class ReachabilityCalculator:
         
         Args:
             V (Callable): The boundary function (C_u or C_l).
-            roots (list): S(x) roots found on the boundaries.
+            boundary (str): "upper" for C_u or "lower" for C_l.
+            partition (tuple[list]): A tuple containing the interval sets (I_in, I_out, I).
             x_end (float): The end of the interval.
             x_start (float): The start of the interval.
             u (int): Control input, 0 for max decceleration L, 1 for max acceleration U.

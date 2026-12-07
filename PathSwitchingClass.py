@@ -267,8 +267,12 @@ class SwitchedPathPlanner:
 
     def _setup_reach_avoid_sets(self):
         """Instantiates ReachAvoidSet objects and computes boundary functions."""
-        self.reachAvoidSetA = ReachAvoidSet(self.parameters_file, self.qAs, self.path_types[0])
-        self.reachAvoidSetB = ReachAvoidSet(self.parameters_file, self.qBs, self.path_types[1])
+        self.reachAvoidSetA = ReachAvoidSet(
+            self.parameters_file, self.qAs, self.path_types[0], angle_unit="degrees"
+        )
+        self.reachAvoidSetB = ReachAvoidSet(
+            self.parameters_file, self.qBs, self.path_types[1], angle_unit="degrees"
+        )
 
         lipschitz_A = self.reachAvoidSetA.lipschitz_const
         lipschitz_B = self.reachAvoidSetB.lipschitz_const
