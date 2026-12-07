@@ -214,14 +214,14 @@ class Simulator:
         
         _, coeffs = self._create_constrained_polynomial(x1_pts, boundary_pts, degree)
         
-        # Safety margin based on Lipschitz constant
+        # Safety margin based on Lipschitz constant that accounts for the gap between the polynomial approximation and the true VLC. This is a conservative estimate of how much the function values could change between the sampled points, which helps ensure that our computed boundaries are safe.
         safety_diff = lipschitz_const * (x1_pts[1] - x1_pts[0]) / 2
         if debug:
             if is_upper:
                 print("Upper boundary")
             else:
                 print("Lower boudnary")
-            print(f"safety_diff: {safety_diff}")
+            print(f"Safety_diff: {safety_diff}")
         
         
         coeffs_adjusted = coeffs.copy()
@@ -232,7 +232,10 @@ class Simulator:
         # else:
         #     # Add safety margin to the constant term of the polynomial to ensure the polynomial is above the lower boundary by at least the safety margin
         #     coeffs_adjusted[-1] += safety_diff
-        
+        if debug:
+            print(f"Original coefficients: {coeffs}")
+            print(f"Adjusted coefficients: {coeffs_adjusted}")
+            
         # Create the adjusted boundary function with the safety margin
         boundary = lambda x1: np.polyval(coeffs_adjusted, x1)
         

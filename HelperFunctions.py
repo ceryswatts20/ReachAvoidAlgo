@@ -212,3 +212,32 @@ def is_lipschitz_continuous(q_s, num_samples=1000, diff_h=1e-6, tol=1e-9) -> tup
         return False, None
 
     return True, lipschitz_constant
+
+def basicController(t, x, Zu: Callable, Zl: Callable) -> float:
+        """Compute blending factor y(x) ∈ [0, 1].
+
+        y=1 drives the system toward the lower boundary (max accel),
+        y=0 drives it toward the upper boundary (max decel).
+
+        Args:
+            x: Current state [x1, x2].
+            Zu (Callable): Upper boundary function.
+            Zl (Callable): Lower boundary function.
+            tol (float): Tolerance band near each boundary.
+
+        Returns:
+            float: Blending factor y(x) ∈ [0, 1].
+        """
+        
+        x1, x2 = x
+        # If x2 is approaching the lower boundary
+        if x2 <= Zl(x1):
+            return 1
+        # If x2 is approaching the upper boundary
+        elif x2 >= Zu(x1):
+            return 0
+        else:
+            y = (x2 - Zu(x1))/(Zl(x1) - Zu(x1))
+            
+        # Clamp to [0, 1] to guarantee boundaries are never crossed
+        return float(np.clip(y, 0.0, 1.0))

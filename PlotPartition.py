@@ -25,19 +25,25 @@ if __name__ == "__main__":
         print("Robot Type:", robot_type)
         print("Masses (m):", m)
         print("Lengths (L):", L)
-        print("Path Start (q_start_rad):", q_start)
-        print("Path End (q_end_rad):", q_end)
+        print("Path Start (q_start):", q_start)
+        print("Path End (q_end):", q_end)
         print("Min Torques (min_tau):", min_tau_loaded) 
         print("Max Torques (max_tau):", max_tau_loaded)
-
-        # --- Initialise Dynamics and Simulation ---
-        robot_dynamics = ManipulatorDynamics(m, L, q_start, q_end, robot_type)
-        simulator = Simulator(min_tau_loaded, max_tau_loaded, robot_dynamics)
         
         # Check if path is lipschtiz continuous
         q_s_dot_path = q_end - q_start
         q_s = lambda s: q_start + s * q_s_dot_path
-        lipschitz = HelperFunctions.is_lipschitz_continuous(q_s)
+        q_s_rad = lambda s: np.deg2rad(q_s(s))
+        lipschitz = HelperFunctions.is_lipschitz_continuous(q_s_rad)
+        # If the path is not Lipschitz continuous, raise an error as the algorithm relies on this property
+        if not lipschitz[0]:
+            raise ValueError("Path is not Lipschitz continuous.")
+        # Store the Lipschitz constant for later use in boundary adjustments
+        lipschitz_const = lipschitz[1]
+
+        # --- Initialise Dynamics and Simulation ---
+        robot_dynamics = ManipulatorDynamics(m, L, q_s_rad, "linear", robot_type)
+        simulator = Simulator(min_tau_loaded, max_tau_loaded, robot_dynamics)
 
         print("\nCalculating Velocity Limit Curve (V_u)...")
         # Lots of x1 values
@@ -52,7 +58,7 @@ if __name__ == "__main__":
         poly_degree = 6
         C_l = lambda x1: np.zeros_like(x1)
         C_l_coeffs = np.zeros(poly_degree + 1)
-        C_u, C_u_coeffs = simulator.create_boundary_function(V_u, True, lipschitz[1], x1_star)
+        C_u, C_u_coeffs = simulator.create_boundary_function(V_u, True, lipschitz_const, x1_star, poly_degree)
 
         print("\n--- Finding roots of S(x) on the boundaries ---")
         reach_calc = ReachabilityCalculator(C_u, C_l, simulator, C_u_coeffs, C_l_coeffs)
