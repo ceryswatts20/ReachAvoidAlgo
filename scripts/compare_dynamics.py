@@ -1,15 +1,19 @@
+from pathlib import Path
+
 import numpy as np
 import matplotlib.pyplot as plt
 
-from ManipulatorDynamics import ManipulatorDynamics
-from Simulator import Simulator
-from ReachabilityCalculator import ReachabilityCalculator
-import HelperFunctions
+from reach_avoid.manipulator_dynamics import ManipulatorDynamics
+from reach_avoid.simulator import Simulator
+from reach_avoid.reachability_calculator import ReachabilityCalculator
+from reach_avoid import helper_functions as HelperFunctions
+
+PARAMETERS_FILE = Path(__file__).resolve().parents[1] / "data" / "parameters.txt"
 
 if __name__ == "__main__":
     try:
         # Load all parameters
-        m, L, q_start, q_end, min_tau_loaded, max_tau_loaded = HelperFunctions.load_parameters_from_file('parameters.txt')
+        m, L, q_start, q_end, min_tau_loaded, max_tau_loaded = HelperFunctions.load_parameters_from_file(PARAMETERS_FILE)
 
         print("\n--- Loaded Parameters ---")
         print("Masses (m):", m)

@@ -3,10 +3,10 @@ from typing import Callable, Dict, Literal
 import numpy as np
 import matplotlib.pyplot as plt
 
-from ManipulatorDynamics import ManipulatorDynamics
-from Simulator import Simulator
-from ReachabilityCalculator import ReachabilityCalculator
-import HelperFunctions
+from .manipulator_dynamics import ManipulatorDynamics
+from .simulator import Simulator
+from .reachability_calculator import ReachabilityCalculator
+from . import helper_functions as HelperFunctions
 
 
 class ReachAvoidSet:
@@ -460,25 +460,3 @@ class ReachAvoidSet:
             plt.show()
         
     
-
-if __name__ == "__main__":
-    q_start = np.array([0, 0])
-    q_end = np.array([108, 108])
-    q_s = lambda s: q_start + s * (q_end - q_start)
-    q_s_rad = lambda s: np.deg2rad(q_s(s))
-
-    reachAvoidSet = ReachAvoidSet("parameters.txt", q_s_rad, debug=True, angle_unit="radians")
-    
-    X_T = [1, 0, 4]
-    R_X_T = reachAvoidSet.compute(X_T)
-    reachAvoidSet.plot(True, True, True, X_T)
-
-    qB_start = np.array([0, 108])
-    qB_end = np.array([108, 0])
-    qB_s = lambda s: qB_start + s * (qB_end - qB_start)
-    qB_s_rad = lambda s: np.deg2rad(qB_s(s))
-
-    reachAvoidSetB = ReachAvoidSet("parameters.txt", qB_s_rad, debug=True, angle_unit="radians")
-    X_Tb = [1, 0.05, 80]
-    R_X_Tb = reachAvoidSetB.compute(X_Tb)
-    reachAvoidSetB.plot(True, True, True, X_Tb)

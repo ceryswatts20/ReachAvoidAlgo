@@ -1,25 +1,19 @@
-import sys
-import os
+from pathlib import Path
+
 import numpy as np
 import matplotlib.pyplot as plt
 
-# Get the absolute path of this script's directory (Plots/)
-current_dir = os.path.dirname(os.path.abspath(__file__))
-# Get the absolute path of the project root directory (ReachAvoidAlgo/)
-# Goes up one level from 'scripts/'
-project_root_dir = os.path.dirname(current_dir)
-# Add the project root directory to sys.path
-sys.path.insert(0, project_root_dir)
+from reach_avoid.manipulator_dynamics import ManipulatorDynamics
+from reach_avoid.simulator import Simulator
+from reach_avoid.reachability_calculator import ReachabilityCalculator
+from reach_avoid import helper_functions as HelperFunctions
 
-from ManipulatorDynamics import ManipulatorDynamics
-from Simulator import Simulator
-from ReachabilityCalculator import ReachabilityCalculator
-import HelperFunctions
+PARAMETERS_FILE = Path(__file__).resolve().parents[1] / "data" / "parameters.txt"
 
 if __name__ == "__main__":
     try:
         # Load all parameters
-        robot_type, m, L, q_start, q_end, min_tau_loaded, max_tau_loaded = HelperFunctions.load_parameters_from_file('parameters.txt')
+        robot_type, m, L, q_start, q_end, min_tau_loaded, max_tau_loaded = HelperFunctions.load_parameters_from_file(PARAMETERS_FILE)
 
         print("\n--- Loaded Parameters ---")
         print("Robot Type:", robot_type)

@@ -4,8 +4,8 @@ import numpy as np
 from scipy.optimize import root_scalar
 from scipy.integrate import solve_bvp, solve_ivp
 
-import HelperFunctions
-from Simulator import Simulator
+from . import helper_functions as HelperFunctions
+from .simulator import Simulator
 
 """
     Implements reachability calculations, including the S-function, based on

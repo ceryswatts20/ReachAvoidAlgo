@@ -4,7 +4,7 @@ from typing import Callable, Set
 import numpy as np
 
 from scipy.optimize import minimize, LinearConstraint, fsolve
-from ManipulatorDynamics import ManipulatorDynamics
+from .manipulator_dynamics import ManipulatorDynamics
 
 """
 Simulates the system to calculate various system boundaries

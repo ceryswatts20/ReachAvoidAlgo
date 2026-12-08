@@ -1,164 +1,26 @@
-from os import path
-from typing import Callable, Dict, Literal
+from pathlib import Path
+from typing import Callable, Literal
 import numpy as np
 import matplotlib.pyplot as plt
 
-import HelperFunctions
-from ReachAvoidSet import ReachAvoidSet
-
-velocity_tol = 1e-2
-
-
-class PathSwitching:
-    """
-    Generates a path for a given start and end point using 2 given paths.
-    """
-
-    def __init__(
-        self,
-        start: np.ndarray,
-        end: np.ndarray,
-        qAs: Callable,
-        qBs: Callable,
-        angle_unit: Literal["degrees", "radians"],
-        debug: bool = False,
-    ):
-        
-        if angle_unit not in ("degrees", "radians"):
-            raise ValueError("angle_unit must be 'degrees' or 'radians'.")
-        
-        self.start = start
-        self.end = end
-        self._debug = debug
-        
-        if angle_unit == "radians":
-            self.qAs = qAs
-            self.qBs = qBs
-        else:
-            self.qAs = lambda s: np.deg2rad(qAs(s))
-            self.qBs = lambda s: np.deg2rad(qBs(s))
-
-    def findX1(self, qStart, qEnd, p, theta=np.array([0, 0])):
-        direction = qEnd - qStart
-        x1 = np.dot(p - qStart - theta, direction) / np.dot(direction, direction)
-        return x1
-
-    def pathsIntersect(self, qA: Callable, qB: Callable, point: np.ndarray = None):
-        min_q2 = max(min(qA(0)[1], qA(1)[1]), min(qB(0)[1], qB(1)[1]))
-        max_q2 = min(max(qA(0)[1], qA(1)[1]), max(qB(0)[1], qB(1)[1]))
-
-        if point is not None:
-            point_q2 = point[1]
-            return min_q2 <= point_q2 <= max_q2
-
-        return min_q2 <= max_q2
-
-    def validSwichedPath(
-        self,
-        qStart: np.ndarray,
-        qEnd: np.ndarray,
-        qA: Callable,
-        qB: Callable,
-    ):
-        if self.pathsIntersect(qA, qB):
-            min_q2A = min(qA(0)[1], qA(1)[1])
-            min_q2B = min(qB(0)[1], qB(1)[1])
-            max_q2A = max(qA(0)[1], qA(1)[1])
-            max_q2B = max(qB(0)[1], qB(1)[1])
-
-            min_q2 = min(min_q2A, min_q2B)
-            max_q2 = max(max_q2A, max_q2B)
-
-            if min_q2A == min_q2B and max_q2A == max_q2B:
-                return self.pathsIntersect(
-                    qA, qB, qStart
-                ) and self.pathsIntersect(qA, qB, qEnd)
-            elif min_q2 <= qStart <= max_q2 and min_q2 <= qEnd <= max_q2:
-                for pt, value in {"qStart": qStart, "qEnd": qEnd}:
-                    if min_q2A <= pt < min_q2B or max_q2B < pt <= max_q2A:
-                        print(f"{value} is on qA")
-                    elif min_q2B <= pt < min_q2A or max_q2A < pt <= max_q2B:
-                        print(f"{value} is on qB")
-                    else:
-                        print(
-                            f"validSwichedPath error: max_q2A: {max_q2A}, min_q2B: {max_q2B}"
-                        )
-                return True
-            else:
-                print("qStart and/or qEnd not within range of given paths:")
-                print(f"\t min_q2: {min_q2}, \t max_q2: {max_q2}")
-                print(f"\t qStart: {qStart}, \t qEnd: {qEnd}")
-                return False
-        else:
-            print("Paths don't intersect.")
-            return False
-
-    def find_overlapping_velocities(
-        self,
-        qA: Callable,
-        qB: Callable,
-        switchingPoint: Dict,
-        reachAvoidSetA: ReachAvoidSet,
-        reachAvoidSetB: ReachAvoidSet,
-        boundaries: list,
-        tol: float = 1e-10,
-        epsilon: float = 1e-8,
-    ) -> list[float]:
-        x1 = switchingPoint["A"]
-        y1 = switchingPoint["B"]
-        z_A = boundaries[0]
-        z_B = boundaries[1]
-
-        direction_A = (qA(x1 + epsilon) - qA(x1 - epsilon)) / (2 * epsilon)
-        direction_B = (qB(y1 + epsilon) - qB(y1 - epsilon)) / (2 * epsilon)
-
-        norm_A = float(np.linalg.norm(direction_A))
-        norm_B = float(np.linalg.norm(direction_B))
-
-        if norm_A < tol or norm_B < tol:
-            print(
-                "One or both paths have zero-length tangent vectors at the switching point. Treating as parallel."
-            )
-            return [[x1, 0, velocity_tol], [y1, 0, velocity_tol]]
-
-        cos_angle = float(
-            np.dot(direction_A, direction_B) / (norm_A * norm_B)
-        )
-
-        if np.isclose(cos_angle, 1.0):
-            print("Paths are parallel at this point.")
-            _, min_x2, max_x2 = reachAvoidSetA.getTargetSet(x1, z_A)
-            _, min_y2, max_y2 = reachAvoidSetB.getTargetSet(y1, z_B)
-
-            idx = np.argmax(np.abs(direction_B))
-            k = float(direction_A[idx] / direction_B[idx])
-
-            scaled_min_x2 = min_x2 * k
-            scaled_max_x2 = max_x2 * k
-
-            overlap_min = max(scaled_min_x2, min_y2)
-            overlap_max = min(scaled_max_x2, max_y2)
-
-            if overlap_min > overlap_max:
-                raise RuntimeError(
-                    f"No overlapping velocities between path A and path B at the switching point {switchingPoint}. "
-                    "Paths are parallel but have disjoint velocity ranges."
-                )
-
-            X_Ta = [x1, overlap_min / k, overlap_max / k]
-            X_Tb = [y1, overlap_min, overlap_max]
-            return [X_Ta, X_Tb]
-        elif np.isclose(cos_angle, -1.0):
-            print("Paths are anti-parallel at this point.")
-        else:
-            print("Paths are not parallel at this point.")
-            return [[x1, 0, velocity_tol], [y1, 0, velocity_tol]]
-
+from . import helper_functions as HelperFunctions
+from .path_switching import PathSwitching
+from .reach_avoid_set import ReachAvoidSet
 
 class SwitchedPathPlanner:
     """
     Plans and simulates a switched path across two parameterised joint-space
     paths, computing reach-avoid sets and trajectories for each segment.
+    
+    Args:
+        qAs: Function mapping [0,1] to points on path A in joint space.
+        qBs: Function mapping [0,1] to points on path B in joint space.
+        angle_unit: Required input unit for q_s and switching_waypoints: "degrees" or "radians".
+        path_types: List of path types for [path A, path B].
+        switching_waypoints: List of waypoints [start, p1, ..., end defining the switched path.
+        theta_A: Optional translation offset for path A segments.
+        theta_B: Optional translation offset for path B segments.
+        parameters_file: Path to the parameters file for ReachAvoidSet.
     """
 
     def __init__(
@@ -170,19 +32,8 @@ class SwitchedPathPlanner:
         switching_waypoints: list[np.ndarray],
         theta_A: np.ndarray = None,
         theta_B: np.ndarray = None,
-        parameters_file: str = "parameters.txt",
+        parameters_file: str | Path = Path(__file__).resolve().parents[1] / "data" / "parameters.txt",
     ):
-        """
-        Args:
-            qAs: Function mapping [0,1] to points on path A in joint space.
-            qBs: Function mapping [0,1] to points on path B in joint space.
-            angle_unit: Required input unit for q_s and switching_waypoints: "degrees" or "radians".
-            path_types: List of path types for [path A, path B].
-            switching_waypoints: List of waypoints [start, p1, ..., end defining the switched path.
-            theta_A: Optional translation offset for path A segments.
-            theta_B: Optional translation offset for path B segments.
-            parameters_file: Path to the parameters file for ReachAvoidSet.
-        """
         
         if angle_unit not in ("degrees", "radians"):
             raise ValueError("angle_unit must be 'degrees' or 'radians'.")
@@ -199,8 +50,8 @@ class SwitchedPathPlanner:
             self.qAs = lambda s: np.deg2rad(qAs(s))
             self.qBs = lambda s: np.deg2rad(qBs(s))
             self.waypoints = [np.deg2rad(p) for p in switching_waypoints]
-            self.theta_A = [np.deg2rad(p) for p in theta_A]
-            self.theta_B = [np.deg2rad(p) for p in theta_B]
+            self.theta_A = np.deg2rad(self.theta_A)
+            self.theta_B = np.deg2rad(self.theta_B)
             
         
         self.path_types = path_types
@@ -283,10 +134,10 @@ class SwitchedPathPlanner:
     def _setup_reach_avoid_sets(self):
         """Instantiates ReachAvoidSet objects and computes boundary functions."""
         self.reachAvoidSetA = ReachAvoidSet(
-            self.parameters_file, self.qAs, self.path_types[0], angle_unit="degrees"
+            self.parameters_file, self.qAs, self.path_types[0], angle_unit="radians"
         )
         self.reachAvoidSetB = ReachAvoidSet(
-            self.parameters_file, self.qBs, self.path_types[1], angle_unit="degrees"
+            self.parameters_file, self.qBs, self.path_types[1], angle_unit="radians"
         )
 
         lipschitz_A = self.reachAvoidSetA.lipschitz_const
@@ -342,9 +193,9 @@ class SwitchedPathPlanner:
         last_seg = self.switched_path[-1]
         last_sp = self.switching_points[-1]
         if last_seg[2] == "A":
-            self.X_T["End"].append([last_sp["A"], 0, velocity_tol])
+            self.X_T["End"].append([last_sp["A"], 0, self._path_switching.velocity_tol])
         elif last_seg[2] == "B":
-            self.X_T["End"].append([last_sp["B"], 0, velocity_tol])
+            self.X_T["End"].append([last_sp["B"], 0, self._path_switching.velocity_tol])
         else:
             raise ValueError(f"Invalid path type for final segment: {last_seg[2]}")
 
@@ -511,36 +362,3 @@ class SwitchedPathPlanner:
         self._compute_target_sets()
         self._compute_trajectories()
         self._plot()
-
-
-if __name__ == "__main__":
-    try:
-        qA_start = np.array([0, 0])
-        qA_end = np.array([108, 108])
-        qB_start = np.array([108, 108])
-        qB_end = np.array([216, 0])
-        qAs = lambda s: qA_start + s * (qA_end - qA_start)
-        qBs = lambda s: qB_start + s * (qB_end - qB_start)
-        
-        print(qAs(0), qAs(1))
-
-        waypoints = [
-            np.array([27, 27]),
-            np.array([108, 108]),
-            np.array([162, 54]),
-            np.array([189, 81]),
-            np.array([256.5, 13.5]),
-        ]
-        
-        planner = SwitchedPathPlanner(
-            qAs=qAs,
-            qBs=qBs,
-            angle_unit="degrees",
-            path_types=["linear", "linear"],
-            switching_waypoints=waypoints,
-            theta_A=np.array([108, 0]),
-            theta_B=np.array([54, 0]),
-        ).run()
-
-    except (FileNotFoundError, ValueError) as e:
-        print(f"Exiting due to parameter loading or processing error: {e}")

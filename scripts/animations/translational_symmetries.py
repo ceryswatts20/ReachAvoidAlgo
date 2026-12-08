@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pybullet as p
 import pybullet_data
 import time
@@ -12,7 +14,8 @@ p.setGravity(0, 0, -9.81)  # gravity along -z, perpendicular to plane
 plane = p.loadURDF("plane.urdf")
 
 # load the 2-link planar arm
-robot = p.loadURDF("2LinkRevoluteNoGravity.urdf", basePosition=[0, 0, 0], useFixedBase=True)
+urdf_path = Path(__file__).resolve().parents[2] / "assets" / "urdf" / "2LinkRevoluteNoGravity.urdf"
+robot = p.loadURDF(str(urdf_path), basePosition=[0, 0, 0], useFixedBase=True)
 
 n_joints = p.getNumJoints(robot)
 print("Number of joints:", n_joints)  # expect 2
