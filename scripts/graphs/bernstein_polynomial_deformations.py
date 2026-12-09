@@ -63,9 +63,25 @@ def math_label(parent, lines, *, pady=(0, 0)):
     return widget, set_lines
 
 
-def deformed_path(n, q2_controls, scale=1.0):
+MIDPOINT = (Q_START + Q_END) / 2.0
+
+
+def scaled_parameters(n, parameters, scale, *, anchor=MIDPOINT):
+    parameters = np.asarray(parameters, dtype=float)
+    if n == 2:
+        return anchor + scale * (parameters - anchor)
+    return scale * parameters
+
+
+def deformed_path(n, parameters, scale=1.0, *, anchor=MIDPOINT):
     control_points = np.linspace(Q_START, Q_END, n + 1)
-    control_points[1:-1, 1] = q2_controls * (scale if n == 3 else 1.0)
+    scaled = scaled_parameters(n, parameters, scale, anchor=anchor)
+
+    if n == 2:
+        control_points[1] = scaled
+    else:
+        control_points[1:-1, 1] = scaled
+
     return BASIS[n] @ control_points
 
 
@@ -83,7 +99,9 @@ def main():
     )
     dropdown.pack(fill="x", pady=(2, 12))
 
-    ttk.Label(controls, text="Deformation vector η (Interior control points)").pack(anchor="w")
+    ttk.Label(
+        controls, text="Deformation vector η (Interior control points)"
+    ).pack(anchor="w")
     slider_frame = ttk.Frame(controls)
     slider_frame.pack(fill="x", pady=(2, 12))
 
@@ -91,18 +109,43 @@ def main():
         n: [tk.DoubleVar(value=3.0) for _ in range(n - 1)]
         for n in DEGREES.values()
     }
-    cubic_scale = tk.DoubleVar(value=1.0)
-    cubic_reference_q2 = None
-    scaled_cubic_q2 = [tk.DoubleVar(), tk.DoubleVar()]
+    quadratic_q1 = tk.DoubleVar(value=float(MIDPOINT[0]))
+    scales = {n: tk.DoubleVar(value=1.0) for n in DEGREES.values()}
+    scaled_controls = [tk.DoubleVar(), tk.DoubleVar()]
+    pinned_reference = None
+    
+    anchor_value = tk.DoubleVar(value=0.5)
+    anchor_text = tk.StringVar(value="0.50")
 
-    math_label(controls,
+    def quadratic_anchor():
+        return Q_START + anchor_value.get() * (Q_END - Q_START)
+
+    def apply_anchor(_event=None):
+        try:
+            candidate = float(anchor_text.get())
+            if not 0.0 <= candidate <= 1.0:
+                raise ValueError
+        except ValueError:
+            root.bell()
+            anchor_text.set(f"{anchor_value.get():.2f}")
+            return
+
+        anchor_value.set(round(candidate, 2))
+        anchor_text.set(f"{anchor_value.get():.2f}")
+        update_live()
+
+    def move_anchor(value):
+        anchor_text.set(f"{float(value):.2f}")
+        update_live()
+
+    math_label(
+        controls,
         (
             r"Nominal path · $s\in[0,1]$",
             r"$\mathbf{q}(s)=(1-s)\mathbf{q}_{\mathrm{start}}"
             r"+s\mathbf{q}_{\mathrm{end}}$",
-            # r"$\mathbf{q}_{\mathrm{start}}=" + vector_text(Q_START) + "$",
-            # r"$\mathbf{q}_{\mathrm{end}}=" + vector_text(Q_END) + "$",
-        ), pady=(0, 12),
+        ),
+        pady=(0, 12),
     )
     _, set_live_math = math_label(controls, ("",) * 8, pady=(0, 12))
 
@@ -117,73 +160,86 @@ def main():
     ax.set_ylim(lower[1] - OFFSET_LIMIT - 0.5, upper[1] + OFFSET_LIMIT + 0.5)
 
     ax.plot(*NOMINAL.T, ":", color="0.35", label=r"Nominal $\mathbf{q}(s)$")
-    (live,) = ax.plot(
-        [], [], color="tab:blue",
-        label=r"Deformed path",
-    )
+    (live,) = ax.plot([], [], color="tab:blue", label="Deformed path")
     (reference,) = ax.plot(
-        [], [], "--", color="tab:orange", linewidth=2, visible=False,
-        label=r"Maximum deformation",
+        [],
+        [],
+        "--",
+        color="tab:orange",
+        linewidth=2,
+        visible=False,
+        label="Maximum deformation",
         zorder=3,
     )
 
     canvas = FigureCanvasTkAgg(figure, master=root)
     canvas.get_tk_widget().pack(side="right", fill="both", expand=True)
 
+    def is_locked(n):
+        return pinned_reference is not None and pinned_reference[0] == n
+
     def current_parameters():
         n = DEGREES[mode.get()]
-        if n == 3 and cubic_reference_q2 is not None:
-            return n, cubic_reference_q2, cubic_scale.get()
+        if is_locked(n):
+            return n, pinned_reference[1], scales[n].get()
 
-        q2_controls = np.array([value.get() for value in q2_control_vars[n]])
-        return n, q2_controls, 1.0
+        if n == 2:
+            parameters = [quadratic_q1.get(), q2_control_vars[2][0].get()]
+        else:
+            parameters = [value.get() for value in q2_control_vars[n]]
+
+        return n, np.array(parameters), 1.0
 
     def update_live(*_):
-        n, q2_controls, scale = current_parameters()
-        live.set_data(*deformed_path(n, q2_controls, scale).T)
+        n, parameters, scale = current_parameters()
+        anchor = quadratic_anchor()
+        live.set_data(*deformed_path(n, parameters, scale, anchor=anchor).T)
 
-        cubic_locked = n == 3 and cubic_reference_q2 is not None
+        locked = is_locked(n)
         arguments = r"s,\boldsymbol{\eta}"
         scale_formula = ""
 
-        if cubic_locked:
-            for slider_value, q2 in zip(scaled_cubic_q2, q2_controls):
-                slider_value.set(scale * q2)
+        if locked:
+            scaled = scaled_parameters(n, parameters, scale, anchor=anchor)
+            for slider_value, value in zip(scaled_controls, scaled):
+                slider_value.set(float(value))
             arguments += r",\lambda"
             scale_formula = rf"$\lambda={scale:.2f}$"
 
         path = rf"\tilde{{\mathbf{{q}}}}({arguments})"
+        c1 = r"C_1(\lambda)" if locked else "C_1"
 
         if n == 3:
-            c1 = r"C_1(\lambda)" if cubic_locked else "C_1"
-            c2 = r"C_2(\lambda)" if cubic_locked else "C_2"
+            c2 = r"C_2(\lambda)" if locked else "C_2"
             path_lines = (
-                rf"${path}=(1-s)^3 C_0$",
+                rf"${path}=(1-s)^3 q_{{start}}$",
                 rf"$\quad + 3s(1-s)^2 {c1} + 3s^2(1-s) {c2}$",
-                r"$\quad + s^3 C_3$",
+                r"$\quad + s^3 q_{end}$",
             )
             control_formula = (
                 r"$C_i(\lambda)=(q_{1,i},\,\lambda q_{2,i})^\mathsf{T},"
                 r"\quad i=1,2$"
-                if cubic_locked
+                if locked
                 else r"$C_i=(q_{1,i},\,q_{2,i})^\mathsf{T},\quad i=1,2$"
             )
         else:
             path_lines = (
-                rf"${path}=(1-s)^2 C_0$",
-                r"$\quad + 2s(1-s) C_1$",
-                r"$\quad + s^2 C_2$",
+                rf"${path}=(1-s)^2 q_{{start}}$",
+                rf"$\quad + 2s(1-s) {c1}$",
+                r"$\quad + s^2 q_{end}$",
             )
-            control_formula = r"$C_1=(q_{1,1},\,q_{2,1})^\mathsf{T}$"
+            control_formula = (
+                r"$C_1(\lambda)=P+\lambda(C_{1,\mathrm{ref}}-P)$"
+                if locked
+                else r"$C_1=(q_1,\,q_2)^\mathsf{T}$"
+            )
 
         set_live_math(
             (
                 r"Deformed path · $s\in[0,1]$",
                 *path_lines,
-                rf"$C_0=\mathbf{{q}}_{{\mathrm{{start}}}},\quad"
-                rf"C_{n}=\mathbf{{q}}_{{\mathrm{{end}}}}$",
                 control_formula,
-                r"$\boldsymbol{\eta}=" + vector_text(q2_controls) + "$",
+                r"$\boldsymbol{\eta}=" + vector_text(parameters) + "$",
                 scale_formula,
             )
         )
@@ -209,37 +265,73 @@ def main():
             ).pack(anchor="w")
 
         n = DEGREES[mode.get()]
-        cubic_locked = n == 3 and cubic_reference_q2 is not None
+        locked = is_locked(n)
 
-        if cubic_locked:
-            for i, value in enumerate(scaled_cubic_q2, start=1):
-                add_slider(
-                    rf"$C_{i}(\lambda)$: scaled $q_{{2,{i}}}$",
-                    value,
-                    -OFFSET_LIMIT,
-                    OFFSET_LIMIT,
-                    -1,  # Don't round scaled values to the editable step.
-                    locked=True,
-                )
-            add_slider(r"Cubic scale $\lambda$", cubic_scale, 0.0, 1.0, 0.01)
+        # Each entry is (joint index, control-point index, variable, centre).
+        if n == 2:
+            entries = (
+                (1, 1, quadratic_q1, float(MIDPOINT[0])),
+                (2, 1, q2_control_vars[2][0], float(MIDPOINT[1])),
+            )
         else:
-            for i, value in enumerate(q2_control_vars[n], start=1):
-                add_slider(
-                    rf"$C_{i}$: unscaled $q_{{2,{i}}}$",
-                    value,
-                    -OFFSET_LIMIT,
-                    OFFSET_LIMIT,
-                    0.1,
-                )
+            entries = tuple(
+                (2, i, value, 0.0)
+                for i, value in enumerate(q2_control_vars[3], start=1)
+            )
 
-        # A quadratic replacement must not unlock the cubic controls.
+        for j, (axis, i, value, centre) in enumerate(entries):
+            if locked:
+                label = rf"$C(\lambda): q_{i}$ co-ordinate"
+                value = scaled_controls[j]
+            else:
+                label = rf"$C: q_{i}$ co-ordinate"
+
+            add_slider(
+                label,
+                value,
+                centre - OFFSET_LIMIT,
+                centre + OFFSET_LIMIT,
+                -1 if locked else 0.1,
+                locked=locked,
+            )
+            
+        if n == 2:
+            anchor_row = ttk.Frame(slider_frame)
+            anchor_row.pack(fill="x", pady=(4, 2))
+
+            ttk.Label(anchor_row, text="Anchor fraction (0–1)").pack(side="left")
+            entry = ttk.Entry(anchor_row, textvariable=anchor_text, width=7)
+            entry.pack(side="left", padx=5)
+            entry.bind("<Return>", apply_anchor)
+
+            ttk.Button(
+                anchor_row, text="Apply", command=apply_anchor
+            ).pack(side="left")
+            
+            tk.Scale(
+                slider_frame,
+                variable=anchor_value,
+                from_=0.0,
+                to=1.0,
+                resolution=0.01,
+                orient="horizontal",
+                length=220,
+                showvalue=False,
+                command=move_anchor,
+            ).pack(anchor="w")
+            
+        if locked:
+            add_slider(
+                rf"Scaling factor, $\lambda$", scales[n], 0.0, 1.0, 0.01
+            )
+
         if n == 3:
             replace_button.pack_forget()
         else:
             replace_button.pack(
                 after=maximum_checkbox, anchor="w", pady=(4, 4)
             )
-            can_replace = pinned.get() and cubic_reference_q2 is None
+            can_replace = pinned.get() and is_locked(2)
             replace_button.state(["!disabled"] if can_replace else ["disabled"])
 
         update_live()
@@ -252,30 +344,35 @@ def main():
         canvas.draw_idle()
 
     def update_reference():
-        nonlocal cubic_reference_q2
+        nonlocal pinned_reference
 
         if pinned.get():
-            n, q2_controls, _ = current_parameters()
-            if n != 3 and cubic_reference_q2 is not None:
+            n, parameters, scale = current_parameters()
+            if n == 2 and is_locked(3):
                 return
 
-            if n == 3:
-                cubic_reference_q2 = q2_controls.copy()
-                cubic_scale.set(1.0)
+            # If replacing the reference, pin the current blue curve.
+            parameters = scaled_parameters(n, parameters, scale, anchor=quadratic_anchor())
+            pinned_reference = (n, parameters.copy())
+            scales[n].set(1.0)
 
-            reference.set_data(*deformed_path(n, q2_controls, 1.0).T)
+            if n == 2:
+                quadratic_q1.set(float(parameters[0]))
+                q2_control_vars[2][0].set(float(parameters[1]))
+
+            reference.set_data(*deformed_path(n, parameters).T)
             reference.set_visible(True)
             set_reference_math(
                 (
                     f"Pinned reference: {mode.get()}",
                     r"$\boldsymbol{\eta}_{\mathrm{ref}}="
-                    + vector_text(q2_controls)
+                    + vector_text(parameters)
                     + "$",
                 )
             )
             reference_label.pack(anchor="w")
         else:
-            cubic_reference_q2 = None
+            pinned_reference = None
             reference.set_visible(False)
             reference_label.pack_forget()
 
