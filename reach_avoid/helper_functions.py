@@ -241,3 +241,40 @@ def basicController(t, x, Zu: Callable, Zl: Callable) -> float:
             
         # Clamp to [0, 1] to guarantee boundaries are never crossed
         return float(np.clip(y, 0.0, 1.0))
+    
+def findIntervalIntersection(interval_a: tuple[float, float] | None, interval_b: tuple[float, float]) -> tuple[float, float] | None:
+        """
+        Find the intersection of two intervals. If the intervals do not intersect, return None.
+
+        Args:
+            interval_a (tuple[float, float] | None): The first interval (lower, upper) or None if it doesn't exist.
+            interval_b (tuple[float, float]): The second interval (lower, upper).
+
+        Returns:
+            tuple[float, float] | None: The intersection of the two intervals, or None if they do not intersect.
+        """
+        if interval_a is None:
+            return None
+        lower = max(interval_a[0], interval_b[0])
+        upper = min(interval_a[1], interval_b[1])
+        
+        return (lower, upper) if lower <= upper else None
+    
+
+def findIntervalEndpoints(intervals: list[tuple[float, float] | None]) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Helper function to extract the lower and upper endpoints of intervals, handling None values.
+    
+    Args:
+        intervals (list[tuple[float, float] | None]): A list of intervals, where each interval is a tuple (lower, upper) or None.
+        
+    Returns:
+        tuple[np.ndarray, np.ndarray]: Two numpy arrays containing the lower and upper endpoints (x1, x2) of the intervals. 
+    
+    If an interval is None, its corresponding endpoints will be NaN.
+
+    """
+    low = np.array([item[0] if item is not None else np.nan for item in intervals])
+    high = np.array([item[1] if item is not None else np.nan for item in intervals])
+    
+    return low, high

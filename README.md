@@ -70,6 +70,7 @@ From the repository root, run scripts as modules so package imports resolve:
 ```powershell
 python -m scripts.reach_avoid_set_computation
 python -m scripts.reach_avoid_set_demo
+python -m scripts.ras_acceleration_boundaries
 python -m scripts.path_switching_demo
 python -m scripts.switched_path_demo
 python -m scripts.plot_partition

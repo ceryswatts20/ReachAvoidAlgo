@@ -45,6 +45,9 @@ class ReachAvoidSet:
         self._T_star_l_arr = None
         self._x_d = None
         self._x_a = None
+        self.ras: Dict[str, set[tuple]] | None = None
+        self._C_u_coeffs = None
+        self._C_l_coeffs = None
         self.path_type = path_type
         self.angle_unit = angle_unit
         
@@ -65,6 +68,8 @@ class ReachAvoidSet:
             # Velocity Limit Curves
             self._C_u = self.reach_calc.C_u
             self._C_l = self.reach_calc.C_l
+            self._C_u_coeffs = reachAvoidSet._C_u_coeffs
+            self._C_l_coeffs = reachAvoidSet._C_l_coeffs
         else:
             (
                 robot_type,
@@ -146,7 +151,7 @@ class ReachAvoidSet:
             X_T (list): Target set [x1_target, x2_min, x2_max].
 
         Returns:
-            Dictionary[str, tuple]: The reach-avoid set R(X_T) as a
+            Dictionary[str, tuple]: The reach-avoid set R(X_T) as a dictionary with keys 'Z_u' and 'Z_l' for the upper and lower reach-avoid sets boundaries respectively.
         """
         # Initialise the reachability calculator
         reach_calc = self.reach_calc
@@ -271,11 +276,12 @@ class ReachAvoidSet:
                     print("x_d is not on the upper boundary.")
                 Z_u = T_star_u
 
-        # Return the reach-avoid set
-        return {
+        # Store and return the most recently computed reach-avoid set.
+        self.ras = {
             'Z_u': Z_u,
             'Z_l': Z_l
         }
+        return self.ras
         
     def getTargetSet(self, x1: float | int, boundaries: list[Callable]=None, tol=1e-2) -> list[float | int]:
         """Creates the maxmimum feasible target set at a given x1 point. By default the boundaries are Cu(x1) and Cl(x1).
