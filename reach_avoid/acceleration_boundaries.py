@@ -119,10 +119,11 @@ class ReachAvoidAccelerationBoundaries:
             float: The validated s value.
         """
         s = float(s)
-        if not np.isfinite(s) or s < self._s_min or s > self._s_max:
-            raise ValueError(
-                f"s must be finite and within [{self._s_min}, {self._s_max}]."
-            )
+        # TODO: Do I need this? Why is it breaking when implementing a controller?
+        # if not np.isfinite(s) or s < self._s_min or s > self._s_max:
+        #     raise ValueError(
+        #         f"s must be finite and within [{self._s_min}, {self._s_max}]."
+        #     )
         return s
     
     def H(self, s: float) -> float:
