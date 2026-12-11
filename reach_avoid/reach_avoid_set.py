@@ -1,4 +1,4 @@
-from typing import Callable, Dict, Literal
+from typing import Callable, Dict, Literal, Set
 
 import numpy as np
 import matplotlib.pyplot as plt
@@ -19,10 +19,10 @@ class ReachAvoidSet:
         self,
         params_file: str,
         q_s: Callable,
-        path_type: Literal["linear"] = "linear",
+        angle_unit: Literal["degrees", "radians"],
+        path_type: Literal["linear"],
         reachAvoidSet=None,
         *,
-        angle_unit: Literal["degrees", "radians"],
         debug: bool = False,
     ):
         """
@@ -31,9 +31,9 @@ class ReachAvoidSet:
         Args:
             params_file: Path to the parameters text file.
             q_s: Path function returning joint angles in angle_unit.
+            angle_unit: Required input unit for q_s: "degrees" or "radians".
             path_type: Type of path, currently only "linear" is supported.
             reachAvoidSet: Optional ReachAvoidSet instance to reuse boundaries and dynamics.
-            angle_unit: Required input unit for q_s: "degrees" or "radians".
             debug: If True, prints debug information during computation.
         """
 
@@ -59,6 +59,8 @@ class ReachAvoidSet:
                 print("Initializing ReachAvoidSet with provided reachAvoidSet instance.")
             # Copy parameters from the provided reachAvoidSet instance
             self.lipschitz_const = reachAvoidSet.lipschitz_const
+            # Path function
+            self.q_s = reachAvoidSet.q_s
             # Robot Dynamics
             self._robot_dynamics = reachAvoidSet._robot_dynamics
             # Simulator
@@ -80,6 +82,7 @@ class ReachAvoidSet:
                 min_tau,
                 max_tau,
             ) = HelperFunctions.load_parameters_from_file(params_file)
+            
             self.q_s = q_s if angle_unit == "radians" else lambda s: np.deg2rad(q_s(s))
             q_start = self.q_s(0)
             q_end = self.q_s(1)
@@ -103,7 +106,7 @@ class ReachAvoidSet:
             self.lipschitz_const = lipschitz[1]
 
             # Robot Dynamics and Simulator
-            self._robot_dynamics = ManipulatorDynamics(m, L, self.q_s, path_type, robot_type)
+            self._robot_dynamics = ManipulatorDynamics(m, L, robot_type)
             self.simulator = Simulator(min_tau, max_tau, self._robot_dynamics, self._debug)
 
             # Compute the VLC, V_u and V_l and the boundary functions C_u(x1) and C_l(x1)
@@ -117,6 +120,9 @@ class ReachAvoidSet:
                 self.simulator,
                 self._C_u_coeffs,
                 self._C_l_coeffs,
+                self.q_s,
+                self.angle_unit,
+                self.path_type
             )
 
     def _setup_boundaries(self, poly_degree: int = 10):
@@ -129,7 +135,7 @@ class ReachAvoidSet:
         
         x1_star = self._x1_star
         # Calculate the upper boundary set
-        V_u = self.simulator.calculate_upper_boundary(x1_star, 30.0)
+        V_u = self.simulator.calculate_upper_boundary(x1_star, 30.0, self.q_s, self.angle_unit, self.path_type)
         # Set lower boundary set to zero
         V_l = np.zeros_like(V_u)
         # Fit polynomial to upper boundary set to get C_u(x1) with a safety margin based on the Lipschitz constant
@@ -143,7 +149,7 @@ class ReachAvoidSet:
         if self._debug:
             print(f"Lipschitz constant: {self.lipschitz_const:.4f}")
 
-    def compute(self, X_T: list, boundaries: list[Callable] = None) -> Dict[str, tuple]:
+    def compute(self, X_T: list, boundaries: list[Callable] = None) -> Dict[str, Set[tuple]]:
         """
         Computes the reach-avoid set for a given target set i.e R(X_T).
 

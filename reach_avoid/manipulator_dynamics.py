@@ -13,12 +13,10 @@ class ManipulatorDynamics:
     Initialises the ManipulatorDynamics class with link masses, lengths,
     and start/end joint angles in radians.
     """
-    def __init__(self, m, L, q_s: Callable, path_type: Literal["linear"], type_of_dynamics: str):
+    def __init__(self, m, L, type_of_dynamics: str):
         
         self.m = m
         self.L = L
-        self.q_s = q_s
-        self.path_type = path_type
         self.type_of_dynamics = type_of_dynamics
         
     """
@@ -89,15 +87,22 @@ class ManipulatorDynamics:
 
         return np.array([[g1], [g2]])
     
-    """
-    Generates the path-parameterized Lagrangian dynamics for the 2 Link manipulator with revolute joints.
-    """
-    def get_2_rev_dynamics(self, s: float, sdot: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def get_2_rev_dynamics(self, s: float, sdot: float, q_s: Callable, angle_unit: Literal["degrees", "radians"], path_type: Literal["linear", "quadratic"]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """
+            Generates the path-parameterized Lagrangian dynamics for the 2 Link manipulator with revolute joints.
+        """
+        if angle_unit not in ("degrees", "radians"):
+            raise ValueError("angle_unit must be 'degrees' or 'radians'.")
+        
+        if angle_unit == "degrees":
+            # Convert q_s to radians if it's in degrees
+            q_s = lambda s: np.deg2rad(q_s(s))
+            
         # Paramterized joint positions and velocities
-        if self.path_type == "linear":
+        if path_type == "linear":
             # Ensure q_start and q_end are column vectors
-            q_start = self.q_s(0).reshape(-1, 1)
-            q_end = self.q_s(1).reshape(-1, 1)
+            q_start = q_s(0).reshape(-1, 1)
+            q_end = q_s(1).reshape(-1, 1)
             q_s_dot_path = q_end - q_start
             q = q_start + s * q_s_dot_path
             qdot = q_s_dot_path * sdot

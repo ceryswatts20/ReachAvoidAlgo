@@ -9,11 +9,13 @@ if __name__ == "__main__":
     q_end = np.array([150, 90])
     q_s = lambda s: q_start + s * (q_end - q_start)
     q_s_rad = lambda s: np.deg2rad(q_s(s))
+    angle_unit = "radians"
+    path_type = "linear"
 
-    reachAvoidSet = ReachAvoidSet(PARAMETERS_FILE, q_s_rad, debug=True, angle_unit="radians")
+    reachAvoidSet = ReachAvoidSet(PARAMETERS_FILE, q_s_rad, angle_unit, path_type, debug=True)
     
     X_T = [0.8, 0.05, 4]
     reachAvoidSet.compute(X_T)
     acceleration_boundaries = ReachAvoidAccelerationBoundaries(reachAvoidSet)
-    acceleration_boundaries.plot()
+    acceleration_boundaries.plot(q_s, angle_unit, path_type)
     

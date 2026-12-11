@@ -1,45 +1,49 @@
-import select
-from typing import Callable, Set
+from typing import Callable, Literal, Set
 
 import numpy as np
 
 from scipy.optimize import minimize, LinearConstraint, fsolve
 from .manipulator_dynamics import ManipulatorDynamics
 
-"""
-Simulates the system to calculate various system boundaries
-"""
+
 class Simulator:
     """
-    Initialises Simulator.
-    
-    Args:
-        min_tau (np.ndarray): Minimum joint torques.
-        max_tau (np.ndarray): Maximum joint torques.
-        manipulator_dynamics_instance (ManipulatorDynamics): Instance of ManipulatorDynamics for dynamics calculations.
+    Simulates the system to calculate various system boundaries.
     """
+    
     def __init__(self, min_tau: np.ndarray, max_tau: np.ndarray, manipulator_dynamics_instance: ManipulatorDynamics, debug: bool = False):
+        """
+        Initialises Simulator.
+        
+        Args:
+            min_tau (np.ndarray): Minimum joint torques constraint.
+            max_tau (np.ndarray): Maximum joint torques constraint.
+            manipulator_dynamics_instance (ManipulatorDynamics): Instance of ManipulatorDynamics for dynamics calculations.
+        """
         
         self.min_tau = min_tau
         self.max_tau = max_tau
         self.dynamics = manipulator_dynamics_instance
         self._debug = debug
     
-    """
-    Calculates the joint acceleration bounds at a given (x1, x2)
     
-    Args:
-        x1 (float): The path parameter, [0, 1].
-        x2 (float): The path velocity.
+    def get_accel_bounds(self, x1: float, x2: float, q_s: Callable, angle_unit: Literal["degrees", "radians"], path_type: Literal["linear", "quadratic"]) -> tuple[float, float]:
+        """
+        Calculates the joint acceleration bounds at a given (x1, x2)
         
-    Returns:
-        tuple[float, float]: The acceleration bounds (L, U).
-    """
-    def get_accel_bounds(self, x1: float, x2: float) -> tuple[float, float]:
+        Args:
+            x1 (float): The path parameter, [0, 1].
+            x2 (float): The path velocity.
+            q_s (Callable): The path function.
+            path_type (Literal["linear", "quadratic"]): The type of path.
+            
+        Returns:
+            tuple[float, float]: The acceleration bounds (L, U).
+        """
         lower_joint_accels = np.zeros(2)
         upper_joint_accels = np.zeros(2)
         
-        m_s, c_s, g_s = self.dynamics.get_2_rev_dynamics(x1, x2)
+        m_s, c_s, g_s = self.dynamics.get_2_rev_dynamics(x1, x2, q_s, angle_unit, path_type)
         
         for i in range(2):
             m_val = m_s[i, 0]
@@ -52,6 +56,8 @@ class Simulator:
                 lower_joint_accels[i] = (self.max_tau[i] - c_val - g_val) / m_val
                 upper_joint_accels[i] = (self.min_tau[i] - c_val - g_val) / m_val
             else:
+                # If m_val = 0, 
+                print(f"Warning: m_s[{i}] = 0 at (x1={x1}, x2={x2}). Setting acceleration bounds to (-inf, inf).")
                 lower_joint_accels[i] = -np.inf
                 upper_joint_accels[i] = np.inf
         
@@ -62,24 +68,36 @@ class Simulator:
         return L, U
     
     
-    # Define the upper boundary function once to avoid redefining it in the loop
-    def _upper_bound_function(self, x2_to_solve, x1):
-        L, U= self.get_accel_bounds(x1, x2_to_solve)
+    def _upper_bound_function(self, x2_to_solve, x1: float, q_s: Callable, angle_unit: Literal["degrees", "radians"], path_type: Literal["linear", "quadratic"]) -> float:
+        """
+        Define the upper boundary function for fsolve. This function computes the difference between the lower and upper acceleration bounds at a given (x1, x2_to_solve).
+
+        Args:
+            x2_to_solve (_type_): The path velocity for which we want to find.
+            x1 (float): The path parameter, [0, 1].
+
+        Returns:
+            float: The difference between the lower and upper acceleration bounds (L - U) at the given (x1, x2_to_solve). fsolve will find the root of this function, i.e., where L = U.
+        """
+        L, U= self.get_accel_bounds(x1, x2_to_solve, q_s, angle_unit, path_type)
         vlc = L - U
+        # Check there is a feasible acceleration at (x1, x2_to_solve)
+        if vlc > 0:
+            print(f"Warning: No feasible acceleration at (x1={x1}, x2={x2_to_solve}). L = {L}, U = {U}.")
         
         return vlc
         
-    """
-    Calculate the upper boundary values by solving for x2 using fsolve for each x1 in x1_array.
-
-    Args:
-        x1_array (np.ndarray): Array of x1 values to solve for.
-        initial_x2_guess (float): Initial guess for x2.
-
-    Returns:
-        np.ndarray: Array of x2 values corresponding to each x1 in x1_array.
-    """
-    def calculate_upper_boundary(self, x1_array: np.ndarray, initial_x2_guess: float) -> np.ndarray:
+    def calculate_upper_boundary(self, x1_array: np.ndarray[float], initial_x2_guess: float, q_s: Callable, angle_unit: Literal["degrees", "radians"], path_type: Literal["linear", "quadratic"]) -> np.ndarray:
+        """
+        Calculate the upper boundary values by solving for x2 using fsolve for each x1 in x1_array.
+    
+        Args:
+            x1_array (np.ndarray): Array of x1 values to solve for.
+            initial_x2_guess (float): Initial guess for x2.
+    
+        Returns:
+            np.ndarray: Array of x2 values corresponding to each x1 in x1_array.
+        """
         # Array to store found x2 values
         V_u = np.array([])
         
@@ -88,7 +106,7 @@ class Simulator:
         for x1_val in x1_array:
             try:
                 # Use fsolve to find x2 where VLC = 0
-                x2_found = fsolve(self._upper_bound_function, current_x2_guess, args=(x1_val,),full_output=False, factor=0.1)[0]
+                x2_found = fsolve(self._upper_bound_function, current_x2_guess, args=(x1_val, q_s, angle_unit, path_type,),full_output=False, factor=0.1)[0]
                 
                 # Append the found x2 to the result array
                 V_u = np.append(V_u, x2_found)
@@ -104,7 +122,7 @@ class Simulator:
         return V_u
     
     
-    def get_double_integrator_dynamics(self, t, x: np.ndarray, direction, u: int | float | Callable) -> np.ndarray:
+    def get_double_integrator_dynamics(self, t, x: np.ndarray, direction, u: int | float | Callable, q_s: Callable, angle_unit: Literal["degrees", "radians"], path_type: Literal["linear", "quadratic"]) -> np.ndarray:
         # Matrix A (2x2)
         A = np.array([[0, 1],
                       [0, 0]])
@@ -114,7 +132,7 @@ class Simulator:
         x = np.asarray(x).reshape(2,)
         
         # Acceleration bounds
-        L, U = self.get_accel_bounds(x[0], x[1])
+        L, U = self.get_accel_bounds(x[0], x[1], q_s, angle_unit, path_type)
         L = float(L)
         U = float(U)
         # Evaluate u at current x if callable
@@ -129,25 +147,26 @@ class Simulator:
         else:
             raise ValueError("Simulator.get_double_integrator_dynamics(): Direction must be 'forward' or 'backward' for this function.")
     
-    """
-    Creates a polynomial approximation P(x1) for a given set, v_data, at x1 using
-    constrained least squares, ensuring P(x1_i) <= v_data[i] for all i.
-    
-    Args:
-        x1_data (np.ndarray): Discrete x1 values.
-        v_data (np.ndarray): Corresponding x2 values from boundary sets V (e.g., velocity limits).
-        degree (int): Degree of the polynomial to fit.
-        fit_below_data (bool): If true constrain P <= v_data; otherwise P >= v_data.
-    Returns:
-        A callable function representing the polynomial and its coefficients.
-    """
+    # TODO: Can we use CVXPY to solve as a linear problem instead of using SLSQP? This should be more efficient. A@c - v_data to v_data - A@c
     @staticmethod
     def _create_constrained_polynomial(
         x1_data: np.ndarray,
         v_data: np.ndarray,
         degree: int,
-        fit_below_data: bool = True,
+        fit_below_data: bool,
     ):
+        """
+        Creates a polynomial approximation P(x1) for a given set, v_data, at x1 using the constrained least squares, ensuring P(x1_i) <= v_data[i] for all i.
+        
+        Args:
+            x1_data (np.ndarray): Discrete x1 values.
+            v_data (np.ndarray): Corresponding x2 values from boundary sets V (e.g., velocity limits).
+            degree (int): Degree of the polynomial to fit.
+            fit_below_data (bool): If true constrain P <= v_data; otherwise P >= v_data.
+            
+        Returns:
+            A callable function representing the polynomial and its coefficients.
+        """
         # Create the Vandermonde matrix A, where A @ c gives the polynomial values
         A = np.vander(x1_data, degree + 1)
         
@@ -242,7 +261,7 @@ class Simulator:
         if x1_pts is None:
             raise ValueError("Simulator.create_boundary_function(): x1_pts required when boundary_pts is ndarray")
         
-        _, coeffs = self._create_constrained_polynomial(x1_pts, boundary_pts, degree)
+        _, coeffs = self._create_constrained_polynomial(x1_pts, boundary_pts, degree, is_upper)
         
         # Safety margin based on Lipschitz constant that accounts for the gap between the polynomial approximation and the true VLC. 
         # This is a conservative estimate of how much the function values could change between the sampled points, which helps ensure that our computed boundaries are safe.
@@ -257,9 +276,9 @@ class Simulator:
         if is_upper:
             # Subtract safety margin from the constant term of the polynomial to ensure the polynomial is below the upper boundary by at least the safety margin
             coeffs_adjusted[-1] -= safety_diff
-        # else:
-        #     # Add safety margin to the constant term of the polynomial to ensure the polynomial is above the lower boundary by at least the safety margin
-        #     coeffs_adjusted[-1] += safety_diff
+        else:
+            # Add safety margin to the constant term of the polynomial to ensure the polynomial is above the lower boundary by at least the safety margin
+            coeffs_adjusted[-1] += safety_diff
 
         if self._debug:
             print(f"Original coefficients: {coeffs}")

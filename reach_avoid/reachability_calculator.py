@@ -1,4 +1,4 @@
-from typing import Callable
+from typing import Callable, Literal
 
 import numpy as np
 from scipy.optimize import root_scalar
@@ -22,13 +22,21 @@ class ReachabilityCalculator:
         simulator (Simulator): Instance for getting accel bounds L and U.
         C_u_coeffs (np.ndarray): The coefficients of the C_u polynomial.
         C_l_coeffs (np.ndarray): The coefficients of the C_l polynomial.
+        q_s (Callable): The path function q(s).
+        angle_unit (Literal["degrees", "radians"]): The unit of angles for the path function.
+        path_type (Literal["linear", "quadratic"]): The type of path.
     """
-    def __init__(self, C_u_func: callable, C_l_func: callable, boundarySim: Simulator, C_u_coeffs: np.ndarray, C_l_coeffs: np.ndarray):
+    def __init__(self, C_u_func: callable, C_l_func: callable, boundarySim: Simulator, C_u_coeffs: np.ndarray, C_l_coeffs: np.ndarray, q_s: Callable, angle_unit: Literal["degrees", "radians"], path_type: Literal["linear"] = "linear"):
+        if angle_unit not in ("degrees", "radians"):
+            raise ValueError("angle_unit must be 'degrees' or 'radians'.")
         
         self.C_u = C_u_func
         self.C_l = C_l_func
         self.boundarySim = boundarySim
-
+        self.path_type = path_type
+        self.angle_unit = angle_unit
+        self.q_s = q_s if angle_unit == "radians" else lambda s: np.deg2rad(q_s(s))
+        
         # Analytically derive the polynomial derivatives from the coefficients
         m_u_coeffs = np.polyder(C_u_coeffs)
         m_l_coeffs = np.polyder(C_l_coeffs)
@@ -46,11 +54,11 @@ class ReachabilityCalculator:
         
         # Min acceleration dynamics (L)
         if u == 0:
-            L, _ = self.boundarySim.get_accel_bounds(s, s_dot)
+            L, _ = self.boundarySim.get_accel_bounds(s, s_dot, self.q_s, self.angle_unit, self.path_type)
             return np.array([s_dot, L])
         # Max acceleration dynamics (U)
         elif u == 1:
-            _, U = self.boundarySim.get_accel_bounds(s, s_dot)
+            _, U = self.boundarySim.get_accel_bounds(s, s_dot, self.q_s, self.angle_unit, self.path_type)
             return np.array([s_dot, U])
         else:
             raise ValueError("u must be 0 or 1 for this function.")
@@ -386,7 +394,7 @@ class ReachabilityCalculator:
         """
         
         # Define the dynamics function for integration based on the control input and direction
-        dynamics = lambda t, x: self.boundarySim.get_double_integrator_dynamics(t, x, direction, u)
+        dynamics = lambda t, x: self.boundarySim.get_double_integrator_dynamics(t, x, direction, u, self.q_s, self.angle_unit, self.path_type)
         if events is not None:
             # If events is a float then it is x1_target, default to passing Cu and Cl as boundaries and backward direction
             if isinstance(events, float) or isinstance(events, int):

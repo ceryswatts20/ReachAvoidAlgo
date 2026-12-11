@@ -21,8 +21,8 @@ if __name__ == "__main__":
         print("Robot Type:", robot_type)
         print("Masses (m):", m)
         print("Lengths (L):", L)
-        print("Path Start (q_start_rad):", q_start)
-        print("Path End (q_end_rad):", q_end)
+        print("Path Start (q_start):", q_start)
+        print("Path End (q_end):", q_end)
         print("Min Torques (min_tau):", min_tau_loaded)
         print("Max Torques (max_tau):", max_tau_loaded)
         
@@ -41,7 +41,7 @@ if __name__ == "__main__":
             raise ValueError("Path is not Lipschitz continuous.")
         
         # --- Initialise Dynamics and Simulation ---
-        robot_dynamics = ManipulatorDynamics(m, L, q_s, "linear", robot_type)
+        robot_dynamics = ManipulatorDynamics(m, L, robot_type)
         simulator = Simulator(min_tau_loaded, max_tau_loaded, robot_dynamics)
 
         print("\nCalculating Velocity Limit Curve (V_u)...")
@@ -49,7 +49,7 @@ if __name__ == "__main__":
         x1_star = np.linspace(0, 1, 101)
         initial_guess = 30.0
         # Calculate the upper boundary
-        V_u = simulator.calculate_upper_boundary(x1_star, initial_guess)
+        V_u = simulator.calculate_upper_boundary(x1_star, initial_guess, q_s, "degrees", "linear")
         # Set lower boundary to zero
         V_l = np.zeros_like(V_u)
         

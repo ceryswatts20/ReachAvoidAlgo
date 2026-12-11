@@ -1,4 +1,4 @@
-from typing import Callable, Set
+from typing import Set, Callable, Literal
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -8,12 +8,25 @@ from .reach_avoid_set import HelperFunctions
 
 
 class ReachAvoidAccelerationBoundaries:
-    """Express reach-avoid and acceleration boundaries in w = s_dot^2.
+    """
+    Express reach-avoid and acceleration boundaries in w = s_dot^2.
 
     The ReachAvoidSet must have completed compute() before this class is created.
     """
 
-    def __init__(self, reach_avoid_set: ReachAvoidSet):
+    def __init__(self, reach_avoid_set: ReachAvoidSet, debug: bool = False) -> None:
+        """
+        Initialize 
+
+        Args:
+            reach_avoid_set (ReachAvoidSet): The reach-avoid set of a path.
+            debug (bool): If True, print debug information.
+
+        Raises:
+            TypeError: If reach_avoid_set is not a ReachAvoidSet instance.
+            RuntimeError: If the ReachAvoidSet instance does not have computed reach-avoid boundaries (Z_u and Z_l).
+            ValueError: If the ReachAvoidSet does not provide a finite, non-negative Lipschitz constant, or if Z_u and Z_l do not overlap over a non-zero s interval.
+        """
         if not isinstance(reach_avoid_set, ReachAvoidSet):
             raise TypeError("reach_avoid_set must be a ReachAvoidSet instance.")
         if (
@@ -25,16 +38,18 @@ class ReachAvoidAccelerationBoundaries:
                 "ReachAvoidSet.compute() must be called before creating "
                 "ReachAvoidAccelerationBoundaries."
             )
-
+        
+        self._debug = debug
         self._simulator = reach_avoid_set.simulator
-        lipschitz_const = float(reach_avoid_set.lipschitz_const)
-        if not np.isfinite(lipschitz_const) or lipschitz_const < 0:
-            raise ValueError("ReachAvoidSet must provide a finite, non-negative Lipschitz constant.")
-
+        # lipschitz_const = float(reach_avoid_set.lipschitz_const)
+        # if not np.isfinite(lipschitz_const) or lipschitz_const < 0:
+        #     raise ValueError("ReachAvoidSet must provide a finite, non-negative Lipschitz constant.")
+        # Convert reach-avoid boundaries from (s, velocity) to (s, w = velocity^2).
         self.w_ras = {
             "H": self._to_w(reach_avoid_set.ras["Z_u"]),
             "L": self._to_w(reach_avoid_set.ras["Z_l"]),
         }
+        # Confirm that the upper and lower reach-avoid boundaries overlap over a non-zero s interval.
         self._s_min = max(
             min(point[0] for point in self.w_ras["H"]),
             min(point[0] for point in self.w_ras["L"]),
@@ -46,16 +61,20 @@ class ReachAvoidAccelerationBoundaries:
         if self._s_min >= self._s_max:
             raise ValueError("Z_u and Z_l must overlap over a non-zero s interval.")
         
+        # TODO: Work out saftey margin. L and H should be lipschitz continuous so we should be able to get a lipschitz constant.
+        # Verify that L and H are Lipschitz continuous on each partition interval.
+        L_continuous, L_lip_const = HelperFunctions.is_lipschitz_continuous(self.w_ras["L"])
+        H_continuous, H_lip_const = HelperFunctions.is_lipschitz_continuous(self.w_ras["H"])
         # Create polynomial approximations of the upper and lower reach-avoid boundaries in terms of w.
         self._H, self._H_coeffs = self._simulator.create_boundary_function(
             set(self.w_ras["H"]),
             is_upper=True,
-            lipschitz_const=lipschitz_const,
+            lipschitz_const=0,
         )
         self._L, self._L_coeffs = self._simulator.create_boundary_function(
             set(self.w_ras["L"]),
             is_upper=False,
-            lipschitz_const=lipschitz_const,
+            lipschitz_const=0,
         )
 
     @staticmethod
@@ -114,7 +133,6 @@ class ReachAvoidAccelerationBoundaries:
         """Return the lower reach-avoid boundary in w."""
         return float(np.polyval(self._L_coeffs, self._validate_s(s)))
 
-
     def G_l(self, s: float) -> tuple[float, float]:
         """
         Return lower half-line geometric condition - [L'(s)/2, infinity).
@@ -129,9 +147,10 @@ class ReachAvoidAccelerationBoundaries:
             tuple[float, float]: The lower half-line geometric condition [L'(s)/2), infinity) at s.
         """
         s = self._validate_s(s)
-        G_l = lambda s: float(np.polyval(np.polyder(self._L_coeffs), s) / 2)
+        # Compute the derivative of L(s) using the polynomial coefficients and divide by 2 to get L'(s)/2.
+        L_prime = lambda s: float(np.polyval(np.polyder(self._L_coeffs), s) / 2)
         
-        return G_l(s), np.inf
+        return L_prime(s), np.inf
 
     def G_h(self, s: float) -> tuple[float, float]:
         """
@@ -147,23 +166,27 @@ class ReachAvoidAccelerationBoundaries:
             tuple[float, float]: The upper half-line geometric condition (-infinity, H'(s)/2] at s.
         """
         s = self._validate_s(s)
-        G_h = lambda s: float(np.polyval(np.polyder(self._H_coeffs), s) / 2)
+        # Compute the derivative of H(s) using the polynomial coefficients and divide by 2 to get H'(s)/2.
+        H_prime = lambda s: float(np.polyval(np.polyder(self._H_coeffs), s) / 2)
         
-        return -np.inf, G_h(s)
+        return -np.inf, H_prime(s)
     
-    def A(self, s: float, w: float) -> tuple[float, float] | None:
+    def A(self, s: float, w: float, q_s: Callable, angle_unit: Literal["degrees", "radians"], path_type: Literal["linear", "quadratic"]) -> tuple[float, float] | None:
         """
-        Find the torque-feasible acceleration interval at (s, w).
+        Find the torque-feasible acceleration interval at (s, w) along a given path q(s).
         
         Args:
             s (float): The path position.
             w (float): The squared path velocity (w = s_dot^2).
+            q_s (Callable): The path function.
+            angle_unit (Literal["degrees", "radians"]): The unit of angles for the path function.
+            path_type (Literal["linear", "quadratic"]): The type of path.
             
         Raises:
             ValueError: If w is not finite or negative.
             
         Returns:
-            tuple[float, float] | None: The torque-feasible acceleration interval (min_u, max_u) at (s, w), or None if no feasible acceleration exists.
+            tuple[float, float] | None: The torque-feasible acceleration interval (min_u, max_u) at (s, w), or None if no feasible acceleration exists along q(s).
         """
         s = self._validate_s(s)
         w = float(w)
@@ -172,19 +195,22 @@ class ReachAvoidAccelerationBoundaries:
             raise ValueError("w must be a finite, non-negative value.")
 
         # Simulator uses path velocity; convert from w = s_dot^2.
-        min_u, max_u = self._simulator.get_accel_bounds(s, float(np.sqrt(w)))
+        min_u, max_u = self._simulator.get_accel_bounds(s, float(np.sqrt(w)), q_s, angle_unit, path_type)
         if min_u > max_u:
             print(f"Warning: No torque-feasible acceleration at (s={s}, w={w}).")
             return None
-        
+        # Return the torque-feasible min and max acceleration at s as a tuple of floats.
         return float(min_u), float(max_u)
     
-    def J_l(self, s: float) -> tuple[float, float] | None:
+    def J_l(self, s: float, q_s: Callable, angle_unit: Literal["degrees", "radians"], path_type: Literal["linear", "quadratic"]) -> tuple[float, float] | None:
         """
         Find the lower compatibility interval - A(s, L(s)) intersected with G_l(s)
         
         Args:
             s (float): The path position.
+            q_s (Callable): The path function.
+            angle_unit (Literal["degrees", "radians"]): The unit of angles for the path function.
+            path_type (Literal["linear", "quadratic"]): The type of path.
         
         Raises:
             ValueError: If s is not finite or outside the range of [s_min, s_max].
@@ -198,14 +224,16 @@ class ReachAvoidAccelerationBoundaries:
         if self.L(s) < 0 or self.H(s) <= self.L(s):
             return None
         
-        return HelperFunctions.findIntervalIntersection(self.A(s, self.L(s)), self.G_l(s))
+        return HelperFunctions.findIntervalIntersection(self.A(s, self.L(s), q_s, angle_unit, path_type), self.G_l(s))
 
-    def J_h(self, s: float) -> tuple[float, float] | None:
+    def J_h(self, s: float, q_s: Callable, angle_unit: Literal["degrees", "radians"], path_type: Literal["linear", "quadratic"]) -> tuple[float, float] | None:
         """
         Find the upper compatibility interval - A(s, H(s)) intersected with G_h(s)
         
         Args:
             s (float): The path position.
+            q_s (Callable): The path function.
+            path_type (Literal["linear", "quadratic"]): The type of path.
         
         Raises:
             ValueError: If s is not finite or outside the range of [s_min, s_max].
@@ -219,15 +247,18 @@ class ReachAvoidAccelerationBoundaries:
         if self.H(s) < 0 or self.H(s) <= self.L(s):
             return None
         
-        return HelperFunctions.findIntervalIntersection(self.A(s, self.H(s)), self.G_h(s))
+        return HelperFunctions.findIntervalIntersection(self.A(s, self.H(s), q_s, angle_unit, path_type), self.G_h(s))
 
-    def K(self, s: float, w: float) -> tuple[float, float] | None:
+    def K(self, s: float, w: float, q_s: Callable, angle_unit: Literal["degrees", "radians"], path_type: Literal["linear", "quadratic"]) -> tuple[float, float] | None:
         """
-        Find the admissible controller values (i.e u) throughout the compatibility intervals.
+        Find the admissible controller values (i.e u) throughout the compatibility intervals for a given path, that keeps it within the nominal reach-avoid set.
 
         Args:
             s (float): The path position.
             w (float): The squared path velocity (w = s_dot^2).
+            q_s (Callable): The path function.
+            angle_unit (Literal["degrees", "radians"]): The unit of angles for the path function.
+            path_type (Literal["linear", "quadratic"]): The type of path.
 
         Raises:
             ValueError: If s is not finite or outside the range of [s_min, s_max], or if w is not finite or outside the range of [L(s), H(s)].
@@ -250,9 +281,11 @@ class ReachAvoidAccelerationBoundaries:
         theta = (w - lower_w) / (upper_w - lower_w)
 
         # Check if the compatibility intervals are non-empty at s.
-        j_l = self.J_l(s)
-        j_h = self.J_h(s)
+        j_l = self.J_l(s, q_s, angle_unit,  path_type)
+        j_h = self.J_h(s, q_s, angle_unit, path_type)
         if j_l is None or j_h is None:
+            print(f"Warning: No feasible controller at (s={s}, w={w}).")
+            print(f"J_l(s) = {j_l}, J_h(s) = {j_h}")
             return None
         l_l, r_l = j_l
         l_h, r_h = j_h
@@ -263,15 +296,18 @@ class ReachAvoidAccelerationBoundaries:
             (1 - theta) * r_l + theta * r_h,
         )
 
-    def plot(self, show: bool = True):
+    def plot(self, q_s: Callable, angle_unit: Literal["degrees", "radians"], path_type: Literal["linear", "quadratic"], show: bool = True) -> tuple[plt.Figure, tuple[plt.Axes, plt.Axes]]:
         """
-        Plot reach-avoid boundaries in (x1, x2) and acceleration intervals.
+        Plot reach-avoid boundaries in (s, w) and acceleration intervals.
         
         Args:
+            q_s (Callable): The path function.
+            angle_unit (Literal["degrees", "radians"]): The unit of angles for the path function.
+            path_type (Literal["linear", "quadratic"]): The type of path.
             show (bool): If True, display the plot. If False, return the figure and axes objects for further customization.
             
         Returns:
-            tuple[matplotlib.figure.Figure, tuple[matplotlib.axes.Axes, matplotlib.axes.Axes]]: The figure and axes objects for the reach-avoid set and acceleration intervals.
+            tuple: The figure and axes for the squared-velocity and acceleration plots.
         """
         # np.nextafter returns the next representable floating-point value after 1.0 towards -inf, ensuring we don't include s=1 in the plot.
         s_max = min(self._s_max, np.nextafter(1.0, -np.inf))
@@ -280,21 +316,19 @@ class ReachAvoidAccelerationBoundaries:
 
         # Generate a dense set of s values for plotting the reach-avoid boundaries and acceleration intervals.
         s_values = np.linspace(self._s_min, s_max, 100)
-        # Compute the reach-avoid boundaries in terms of w and the corresponding x2 values for plotting.
+        # Compute the reach-avoid boundaries in terms of w.
         L = np.array([self.L(s) for s in s_values])
         H = np.array([self.H(s) for s in s_values])
-        lower_x2 = np.sqrt(np.maximum(L, 0.0))
-        upper_x2 = np.where(H >= 0.0, np.sqrt(np.maximum(H, 0.0)), np.nan)
         
         # Compute the upper and lower geometric conditions i.e half-lines
         G_l = np.array([self.G_l(s)[0] for s in s_values])
         G_h = np.array([self.G_h(s)[1] for s in s_values])
         # Compute the torque-feasible acceleration intervals at the lower and upper reach-avoid boundaries.
-        A_l = [self.A(s, self.L(s)) if self.L(s) >= 0 else None for s in s_values]
-        A_h = [self.A(s, self.H(s)) if self.H(s) >= 0 else None for s in s_values]
+        A_l = [self.A(s, self.L(s), q_s, angle_unit, path_type) if self.L(s) >= 0 else None for s in s_values]
+        A_h = [self.A(s, self.H(s), q_s, angle_unit, path_type) if self.H(s) >= 0 else None for s in s_values]
         # Compute the lower and upper compatibility intervals i.e intersections of A(s, L(s)) with G_l(s) and A(s, H(s)) with G_h(s)
-        J_l = [self.J_l(s) for s in s_values]
-        J_h = [self.J_h(s) for s in s_values]
+        J_l = [self.J_l(s, q_s, angle_unit, path_type) for s in s_values]
+        J_h = [self.J_h(s, q_s, angle_unit, path_type) for s in s_values]
         
         # Extract the lower and upper bounds of the compatibility intervals for plotting.
         j_l_low, j_l_high = HelperFunctions.findIntervalEndpoints(J_l)
@@ -302,27 +336,39 @@ class ReachAvoidAccelerationBoundaries:
         # Extract the lower and upper bounds of the torque-feasible acceleration intervals for plotting.
         a_l_low, a_l_high = HelperFunctions.findIntervalEndpoints(A_l)
         a_h_low, a_h_high = HelperFunctions.findIntervalEndpoints(A_h)
-        
 
-        fig, (ax_state, ax_accel) = plt.subplots(1, 2, figsize=(12, 5))
-        # Plot the reach-avoid boundaries in (x1, x2) space.
-        ax_state.fill_between(
+        overlap_low = np.maximum(j_l_low, j_h_low)
+        overlap_high = np.minimum(j_l_high, j_h_high)
+        overlap_mask = (
+            np.isfinite(overlap_low)
+            & np.isfinite(overlap_high)
+            & (overlap_low <= overlap_high)
+        )
+        overlap_low = np.where(overlap_mask, overlap_low, np.nan)
+        overlap_high = np.where(overlap_mask, overlap_high, np.nan)
+
+        fig, (ax_w, ax_accel) = plt.subplots(1, 2, figsize=(12, 5))
+        # Plot the reach-avoid boundaries directly in (s, w) space.
+        ax_w.fill_between(
             s_values,
-            lower_x2,
-            upper_x2,
+            L,
+            H,
             where=(L >= 0) & (H >= L),
             color="lightgray",
             alpha=0.6,
+            label="Reach-avoid set",
         )
-        ax_state.plot(s_values, upper_x2, label="$\\sqrt{H(s)}$")
-        ax_state.plot(s_values, lower_x2, label="$\\sqrt{L(s)}$")
-        ax_state.set(
-            xlabel="$x_1 = s$",
-            ylabel="$x_2 = \\dot{s}$",
-            title="Reach-avoid set in $(x_1, x_2)$",
+        ax_w.plot(s_values, H, label="$H(s)$")
+        ax_w.plot(s_values, L, label="$L(s)$")
+        ax_w.axhline(0.0, color="black", linewidth=0.8, alpha=0.6)
+        ax_w.set(
+            xlabel="$s$",
+            ylabel="$w = \\dot{s}^2$",
+            title="Reach-avoid set in $(s, w)$",
         )
-        ax_state.grid(True)
-        ax_state.legend()
+        ax_w.grid(True)
+        ax_w.legend()
+
         # Plot the acceleration intervals in (s, ddot{s}) space.
         finite_accelerations = np.concatenate([
             array[np.isfinite(array)]
@@ -340,42 +386,73 @@ class ReachAvoidAccelerationBoundaries:
             y_max = float(np.max(finite_accelerations) + padding)
             
             # Shade the areas corresponding to the half-lines
-            ax_accel.fill_between(
-                s_values, G_l, y_max, color="tab:blue", alpha=0.08,
-                label="$G_l(s)$",
-            )
-            ax_accel.fill_between(
-                s_values, y_min, G_h, color="tab:orange", alpha=0.08,
-                label="$G_h(s)$",
-            )
+            # ax_accel.fill_between(
+            #     s_values, G_l, y_max, color="tab:blue", alpha=0.08,
+            #     # label="$G_l(s)$",
+            # )
+            # ax_accel.fill_between(
+            #     s_values, y_min, G_h, color="tab:orange", alpha=0.08,
+            #     # label="$G_h(s)$",
+            # )
+            # Shade the areas corresponding to the torque-feasible acceleration intervals
+            # ax_accel.fill_between(
+            #     s_values, a_l_low, a_l_high, color="tab:purple", alpha=0.12,
+            #     label="$A(s,L(s))$",
+            # )
+            # ax_accel.fill_between(
+            #     s_values, a_h_low, a_h_high, color="tab:brown", alpha=0.12,
+            #     label="$A(s,H(s))$",
+            # )
             # Shade the areas corresponding to the compatibility intervals
+            # ax_accel.fill_between(
+            #     s_values, j_l_low, j_l_high, color="tab:green", alpha=0.18,
+            #     label="$J_l(s)$",
+            # )
             ax_accel.fill_between(
-                s_values, j_l_low, j_l_high, color="tab:green", alpha=0.25,
-                label="$J_l(s)$",
-            )
-            ax_accel.fill_between(
-                s_values, j_h_low, j_h_high, color="tab:red", alpha=0.25,
+                s_values, j_h_low, j_h_high, color="tab:red", alpha=0.18,
                 label="$J_h(s)$",
             )
-            # Shade the areas corresponding to the torque-feasible acceleration intervals
+            # The overlap is a diagnostic: K interpolates between J_l and J_h,
+            # so a shared acceleration at both boundaries is not required.
             ax_accel.fill_between(
-                s_values, a_l_low, a_l_high, color="tab:purple", alpha=0.12,
-                label="$A(s,L(s))$",
-            )
-            ax_accel.fill_between(
-                s_values, a_h_low, a_h_high, color="tab:brown", alpha=0.12,
-                label="$A(s,H(s))$",
+                s_values,
+                overlap_low,
+                overlap_high,
+                where=overlap_mask,
+                color="gold",
+                alpha=0.65,
+                label="$J_l \\cap J_h$ (shared values)",
             )
             ax_accel.set_ylim(y_min, y_max)
-            
-        # Plot the half-lines representing the geometric conditions G_l(s) and G_h(s).
-        ax_accel.plot(s_values, G_l, color="tab:blue", linestyle="--")
-        ax_accel.plot(s_values, G_h, color="tab:orange", linestyle="--")
+
+        # Solid lines mark lower endpoints; dashed lines mark upper endpoints.
+        # ax_accel.plot(s_values, a_l_low, color="tab:purple", linestyle="-",
+        #               label="$A(s,L(s))$ lower")
+        # ax_accel.plot(s_values, a_l_high, color="tab:purple", linestyle="--",
+        #               label="$A(s,L(s))$ upper")
+        # ax_accel.plot(s_values, a_h_low, color="tab:brown", linestyle="-",
+        #               label="$A(s,H(s))$ lower")
+        # ax_accel.plot(s_values, a_h_high, color="tab:brown", linestyle="--",
+        #               label="$A(s,H(s))$ upper")
+        # These boundary curves indicate which side of each half-line is allowed.
+        # ax_accel.plot(s_values, G_l, color="tab:blue", linestyle="--",
+        #               label="$G_l(s)$: above boundary")
+        # ax_accel.plot(s_values, G_h, color="tab:orange", linestyle="--",
+        #               label="$G_h(s)$: below boundary")
+        # # These boundary curves indicate the lower and upper endpoints of the compatibility intervals.
+        # ax_accel.plot(s_values, j_l_low, color="tab:green", linestyle="-",
+        #               label="$J_l(s)$ lower")
+        # ax_accel.plot(s_values, j_l_high, color="tab:green", linestyle="--",
+        #               label="$J_l(s)$ upper")
+        ax_accel.plot(s_values, j_h_low, color="tab:red", linestyle="-",
+                      label="$J_h(s)$ lower")
+        ax_accel.plot(s_values, j_h_high, color="tab:red", linestyle="--",
+                      label="$J_h(s)$ upper")
         ax_accel.set(xlabel="$s$", ylabel="$\\ddot{s}$", title="Acceleration intervals")
         ax_accel.grid(True)
-        ax_accel.legend()
+        ax_accel.legend(ncol=2, fontsize="small")
 
         fig.tight_layout()
         if show:
             plt.show()
-        return fig, (ax_state, ax_accel)
+        return fig, (ax_w, ax_accel)

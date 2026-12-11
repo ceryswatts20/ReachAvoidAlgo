@@ -66,6 +66,7 @@ class ReachAvoidAccelerationBoundariesTests(unittest.TestCase):
         j_h = self.boundaries.J_h(s)
         self.assertIsNotNone(j_l)
         self.assertIsNotNone(j_h)
+        self.assertLess(j_h[1], j_l[0])
         self.assertTrue(
             np.allclose(
                 self.boundaries.A(s, 1.0),
@@ -78,26 +79,28 @@ class ReachAvoidAccelerationBoundariesTests(unittest.TestCase):
         self.assertTrue(np.allclose(self.boundaries.K(s, lower_w), j_l))
         self.assertTrue(np.allclose(self.boundaries.K(s, upper_w), j_h))
         expected_midpoint = tuple((low + high) / 2 for low, high in zip(j_l, j_h))
-        self.assertTrue(
-            np.allclose(
-                self.boundaries.K(s, (lower_w + upper_w) / 2),
-                expected_midpoint,
-            )
-        )
+        midpoint_interval = self.boundaries.K(s, (lower_w + upper_w) / 2)
+        self.assertTrue(np.allclose(midpoint_interval, expected_midpoint))
+        self.assertLessEqual(midpoint_interval[0], midpoint_interval[1])
 
-    def test_plot_shows_reach_avoid_boundaries_in_state_coordinates(self):
-        fig, (state_axis, _) = self.boundaries.plot(show=False)
+    def test_plot_shows_squared_velocity_and_acceleration_coordinates(self):
+        fig, (w_axis, accel_axis) = self.boundaries.plot(show=False)
         try:
-            self.assertEqual(state_axis.get_xlabel(), "$x_1 = s$")
-            self.assertEqual(state_axis.get_ylabel(), "$x_2 = \\dot{s}$")
-            s_values = state_axis.lines[0].get_xdata()
-            expected_x2 = np.sqrt(
-                np.maximum(
-                    np.array([self.boundaries.H(s) for s in s_values]),
-                    0.0,
+            self.assertEqual(w_axis.get_xlabel(), "$s$")
+            self.assertEqual(w_axis.get_ylabel(), "$w = \\dot{s}^2$")
+            self.assertTrue(
+                np.allclose(
+                    w_axis.lines[0].get_ydata(),
+                    [self.boundaries.H(s) for s in w_axis.lines[0].get_xdata()],
                 )
             )
-            self.assertTrue(np.allclose(state_axis.lines[0].get_ydata(), expected_x2))
+            self.assertEqual(accel_axis.get_ylabel(), "$\\ddot{s}$")
+            legend_labels = [text.get_text() for text in accel_axis.get_legend().get_texts()]
+            self.assertIn("$J_l \\cap J_h$ (shared values)", legend_labels)
+            self.assertIn("$A(s,L(s))$ lower", legend_labels)
+            self.assertIn("$A(s,H(s))$ upper", legend_labels)
+            self.assertIn("$G_l(s)$: above boundary", legend_labels)
+            self.assertIn("$G_h(s)$: below boundary", legend_labels)
         finally:
             plt.close(fig)
 

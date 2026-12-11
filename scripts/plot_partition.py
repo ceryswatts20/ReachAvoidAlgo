@@ -36,15 +36,15 @@ if __name__ == "__main__":
         lipschitz_const = lipschitz[1]
 
         # --- Initialise Dynamics and Simulation ---
-        robot_dynamics = ManipulatorDynamics(m, L, q_s_rad, "linear", robot_type)
+        robot_dynamics = ManipulatorDynamics(m, L, robot_type)
         simulator = Simulator(min_tau_loaded, max_tau_loaded, robot_dynamics)
 
         print("\nCalculating Velocity Limit Curve (V_u)...")
         # Lots of x1 values
         x1_star = np.linspace(0, 1, 401)
         initial_guess = 30.0
-        # Calculate the upper boundary
-        V_u = simulator.calculate_upper_boundary(x1_star, initial_guess)
+        # Calculate the upper boundary for this robot on this path
+        V_u = simulator.calculate_upper_boundary(x1_star, initial_guess, q_s_rad, "radians", "linear")
         # Set lower boundary to zero
         V_l = np.zeros_like(V_u)
         
@@ -55,7 +55,7 @@ if __name__ == "__main__":
         C_u, C_u_coeffs = simulator.create_boundary_function(V_u, True, lipschitz_const, x1_star, poly_degree)
 
         print("\n--- Finding roots of S(x) on the boundaries ---")
-        reach_calc = ReachabilityCalculator(C_u, C_l, simulator, C_u_coeffs, C_l_coeffs)
+        reach_calc = ReachabilityCalculator(C_u, C_l, simulator, C_u_coeffs, C_l_coeffs, q_s, "radians", "linear")
         roots_lower, roots_upper, roots = reach_calc.find_S_roots(x1_star)
         
         # Print the results

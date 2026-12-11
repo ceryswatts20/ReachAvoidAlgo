@@ -39,19 +39,21 @@ class SwitchedPathPlanner:
             raise ValueError("angle_unit must be 'degrees' or 'radians'.")
         
         
-        self.theta_A = theta_A if theta_A is not None else np.array([0, 0])
-        self.theta_B = theta_B if theta_B is not None else np.array([0, 0])
+        tA = theta_A if theta_A is not None else np.array([0, 0])
+        tB = theta_B if theta_B is not None else np.array([0, 0])
         
         if angle_unit == "radians":
             self.qAs = qAs
             self.qBs = qBs
             self.waypoints = switching_waypoints
+            self.theta_A = tA
+            self.theta_B = tB
         else:
             self.qAs = lambda s: np.deg2rad(qAs(s))
             self.qBs = lambda s: np.deg2rad(qBs(s))
             self.waypoints = [np.deg2rad(p) for p in switching_waypoints]
-            self.theta_A = np.deg2rad(self.theta_A)
-            self.theta_B = np.deg2rad(self.theta_B)
+            self.theta_A = np.deg2rad(tA)
+            self.theta_B = np.deg2rad(tB)
             
         
         self.path_types = path_types
@@ -134,10 +136,16 @@ class SwitchedPathPlanner:
     def _setup_reach_avoid_sets(self):
         """Instantiates ReachAvoidSet objects and computes boundary functions."""
         self.reachAvoidSetA = ReachAvoidSet(
-            self.parameters_file, self.qAs, self.path_types[0], angle_unit="radians"
+            self.parameters_file, 
+            self.qAs, 
+            self.angle_unit,
+            self.path_types[0]
         )
         self.reachAvoidSetB = ReachAvoidSet(
-            self.parameters_file, self.qBs, self.path_types[1], angle_unit="radians"
+            self.parameters_file, 
+            self.qBs, 
+            self.angle_unit,
+            self.path_types[1]
         )
 
         lipschitz_A = self.reachAvoidSetA.lipschitz_const

@@ -154,7 +154,8 @@ def slice(states, interval: list):
         raise ValueError("The 'states' parameter must be either a list or a function.")
     
     
-"""
+def is_lipschitz_continuous(q_s: Callable, num_samples: int=1000, diff_h: float=1e-6) -> tuple[bool, float | None]:
+    """
     Numerically checks if a path q(s) is Lipschitz continuous for s = [0, 1] and returns the Lipschitz constant if found.
     Assumes the path itself is continuously differentiable.
     The method finds the supremum of the norm of the path derivative over the interval by sampling. If this supremum is finite, the path is Lipschitz continuous.
@@ -169,8 +170,7 @@ def slice(states, interval: list):
         tuple: (is_lipschitz_continuous, lipschitz_constant)
             - is_lipschitz_continuous (bool): True if the path derivative's norm is bounded (and thus Lipschitz), False otherwise.
             - lipschitz_constant (float or None): The estimated Lipschitz constant (maximum of ||q'(s)||) if Lipschitz, else None.
-"""
-def is_lipschitz_continuous(q_s, num_samples=1000, diff_h=1e-6, tol=1e-9) -> tuple[bool, float | None]:
+    """
     if num_samples < 2:
         raise ValueError("num_samples must be at least 2.")
 
@@ -182,7 +182,7 @@ def is_lipschitz_continuous(q_s, num_samples=1000, diff_h=1e-6, tol=1e-9) -> tup
         return (q_plus_h - q_minus_h) / (2 * diff_h)
     
 
-    # 3. Sample the interval to find the maximum derivative norm
+    # Sample the interval to find the maximum derivative norm
     s_values = np.linspace(0, 1, num_samples)
     norms = []
 
@@ -192,7 +192,7 @@ def is_lipschitz_continuous(q_s, num_samples=1000, diff_h=1e-6, tol=1e-9) -> tup
             norm_val = np.linalg.norm(dq_ds(s))
             norms.append(norm_val)
 
-            # Early exit if a very large value is encountered, suggesting unboundedness
+            # Exit iff a very large value is encountered, suggesting unboundedness
             if norm_val > 1e12: # Arbitrary large number to catch potential "infinity"
                 return False, None
         except Exception as e:
@@ -204,17 +204,18 @@ def is_lipschitz_continuous(q_s, num_samples=1000, diff_h=1e-6, tol=1e-9) -> tup
     if not np.all(np.isfinite(norms)):
         return False, None
 
-    # The Lipschitz constant is the max derivative norm
+    # The Lipschitz constant is the max derivative norm (technically the constant is the smallest derivative norm but we use the max for practical purposes)
     lipschitz_constant = np.max(norms)
 
     # If the max norm is extremely large, it's numerically effectively unbounded
-    if lipschitz_constant > 1e10: # Another arbitrary threshold for practical "unboundedness"
+    if lipschitz_constant > 1e10: # Arbitrary threshold for practical "unboundedness"
         return False, None
 
     return True, lipschitz_constant
 
 def basicController(t, x, Zu: Callable, Zl: Callable) -> float:
-        """Compute blending factor y(x) ∈ [0, 1].
+        """
+        Compute blending factor y(x) ∈ [0, 1].
 
         y=1 drives the system toward the lower boundary (max accel),
         y=0 drives it toward the upper boundary (max decel).
@@ -223,7 +224,6 @@ def basicController(t, x, Zu: Callable, Zl: Callable) -> float:
             x: Current state [x1, x2].
             Zu (Callable): Upper boundary function.
             Zl (Callable): Lower boundary function.
-            tol (float): Tolerance band near each boundary.
 
         Returns:
             float: Blending factor y(x) ∈ [0, 1].
