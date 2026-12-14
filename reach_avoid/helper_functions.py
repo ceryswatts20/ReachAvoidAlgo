@@ -269,7 +269,7 @@ def findIntervalEndpoints(intervals: list[tuple[float, float] | None]) -> tuple[
         intervals (list[tuple[float, float] | None]): A list of intervals, where each interval is a tuple (lower, upper) or None.
         
     Returns:
-        tuple[np.ndarray, np.ndarray]: Two numpy arrays containing the lower and upper endpoints (x1, x2) of the intervals. 
+        tuple[np.ndarray, np.ndarray]: Two numpy arrays containing the lower and upper endpoints of the intervals. 
     
     If an interval is None, its corresponding endpoints will be NaN.
 

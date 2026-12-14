@@ -79,7 +79,7 @@ class Simulator:
         Returns:
             float: The difference between the lower and upper acceleration bounds (L - U) at the given (x1, x2_to_solve). fsolve will find the root of this function, i.e., where L = U.
         """
-        L, U= self.get_accel_bounds(x1, x2_to_solve, q_s, angle_unit, path_type)
+        L, U = self.get_accel_bounds(x1, x2_to_solve, q_s, angle_unit, path_type)
         vlc = L - U
         # Check there is a feasible acceleration at (x1, x2_to_solve)
         if vlc > 0:
@@ -120,6 +120,13 @@ class Simulator:
                 V_u = np.append(V_u, np.nan)
         
         return V_u
+    
+    # TODO
+    def test_calculate_upper_boundary(self, initial_x2_guess: float, q_s: Callable, angle_unit: Literal["degrees", "radians"], path_type: Literal["linear", "quadratic"]) -> np.ndarray:
+        
+            maxU = lambda x1: self.get_accel_bounds(x1, initial_x2_guess, q_s, angle_unit, path_type)[1]
+            
+            return lambda x1: fsolve(self._upper_bound_function, initial_x2_guess, args=(x1, q_s, angle_unit, path_type,),full_output=False, factor=0.1)[0]
     
     
     def get_double_integrator_dynamics(self, t, x: np.ndarray, direction, u: int | float | Callable, q_s: Callable, angle_unit: Literal["degrees", "radians"], path_type: Literal["linear", "quadratic"]) -> np.ndarray:

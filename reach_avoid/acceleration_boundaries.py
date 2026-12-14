@@ -359,8 +359,8 @@ class ReachAvoidAccelerationBoundaries:
             alpha=0.6,
             label="Reach-avoid set",
         )
-        ax_w.plot(s_values, H, label="$H(s)$")
-        ax_w.plot(s_values, L, label="$L(s)$")
+        ax_w.plot(s_values, H, label="$H(s)$", color="tab:orange")
+        ax_w.plot(s_values, L, label="$L(s)$", color="tab:blue")
         ax_w.axhline(0.0, color="black", linewidth=0.8, alpha=0.6)
         ax_w.set(
             xlabel="$s$",
@@ -383,48 +383,50 @@ class ReachAvoidAccelerationBoundaries:
         if finite_accelerations.size:
             span = float(np.ptp(finite_accelerations))
             padding = 0.05 * span if span > 0 else 1.0
-            y_min = float(np.min(finite_accelerations) - padding)
-            y_max = float(np.max(finite_accelerations) + padding)
+            u_min = float(np.min(finite_accelerations) - padding)
+            u_max = float(np.max(finite_accelerations) + padding)
             
             # Shade the areas corresponding to the half-lines
-            # ax_accel.fill_between(
-            #     s_values, G_l, y_max, color="tab:blue", alpha=0.08,
-            #     # label="$G_l(s)$",
-            # )
-            # ax_accel.fill_between(
-            #     s_values, y_min, G_h, color="tab:orange", alpha=0.08,
-            #     # label="$G_h(s)$",
-            # )
+            ax_accel.plot(s_values, G_h, color="tab:orange", linestyle="--")
+            ax_accel.fill_between(
+                s_values, u_min, G_h, color="tab:orange", alpha=0.08,
+                label="$G_h(s)$",
+            )
+            ax_accel.plot(s_values, G_l, color="tab:blue", linestyle="--")
+            ax_accel.fill_between(
+                s_values, G_l, u_max, color="tab:blue", alpha=0.08,
+                label="$G_l(s)$",
+            )
             # Shade the areas corresponding to the torque-feasible acceleration intervals
-            # ax_accel.fill_between(
-            #     s_values, a_l_low, a_l_high, color="tab:purple", alpha=0.12,
-            #     label="$A(s,L(s))$",
-            # )
-            # ax_accel.fill_between(
-            #     s_values, a_h_low, a_h_high, color="tab:brown", alpha=0.12,
-            #     label="$A(s,H(s))$",
-            # )
+            ax_accel.fill_between(
+                s_values, a_l_low, a_l_high, color="tab:purple", alpha=0.12,
+                label="$A(s,L(s))$",
+            )
+            ax_accel.fill_between(
+                s_values, a_h_low, a_h_high, color="tab:brown", alpha=0.12,
+                label="$A(s,H(s))$",
+            )
             # Shade the areas corresponding to the compatibility intervals
             # ax_accel.fill_between(
             #     s_values, j_l_low, j_l_high, color="tab:green", alpha=0.18,
             #     label="$J_l(s)$",
             # )
-            ax_accel.fill_between(
-                s_values, j_h_low, j_h_high, color="tab:red", alpha=0.18,
-                label="$J_h(s)$",
-            )
+            # ax_accel.fill_between(
+            #     s_values, j_h_low, j_h_high, color="tab:red", alpha=0.18,
+            #     label="$J_h(s)$",
+            # )
             # The overlap is a diagnostic: K interpolates between J_l and J_h,
             # so a shared acceleration at both boundaries is not required.
-            ax_accel.fill_between(
-                s_values,
-                overlap_low,
-                overlap_high,
-                where=overlap_mask,
-                color="gold",
-                alpha=0.65,
-                label="$J_l \\cap J_h$ (shared values)",
-            )
-            ax_accel.set_ylim(y_min, y_max)
+            # ax_accel.fill_between(
+            #     s_values,
+            #     overlap_low,
+            #     overlap_high,
+            #     where=overlap_mask,
+            #     color="gold",
+            #     alpha=0.65,
+            #     label="$J_l \\cap J_h$ (shared values)",
+            # )
+            # ax_accel.set_ylim(y_min, y_max)
 
         # Solid lines mark lower endpoints; dashed lines mark upper endpoints.
         # ax_accel.plot(s_values, a_l_low, color="tab:purple", linestyle="-",
@@ -436,19 +438,16 @@ class ReachAvoidAccelerationBoundaries:
         # ax_accel.plot(s_values, a_h_high, color="tab:brown", linestyle="--",
         #               label="$A(s,H(s))$ upper")
         # These boundary curves indicate which side of each half-line is allowed.
-        # ax_accel.plot(s_values, G_l, color="tab:blue", linestyle="--",
-        #               label="$G_l(s)$: above boundary")
-        # ax_accel.plot(s_values, G_h, color="tab:orange", linestyle="--",
-        #               label="$G_h(s)$: below boundary")
+        
         # # These boundary curves indicate the lower and upper endpoints of the compatibility intervals.
         # ax_accel.plot(s_values, j_l_low, color="tab:green", linestyle="-",
         #               label="$J_l(s)$ lower")
         # ax_accel.plot(s_values, j_l_high, color="tab:green", linestyle="--",
         #               label="$J_l(s)$ upper")
-        ax_accel.plot(s_values, j_h_low, color="tab:red", linestyle="-",
-                      label="$J_h(s)$ lower")
-        ax_accel.plot(s_values, j_h_high, color="tab:red", linestyle="--",
-                      label="$J_h(s)$ upper")
+        # ax_accel.plot(s_values, j_h_low, color="tab:red", linestyle="-",
+        #               label="$J_h(s)$ lower")
+        # ax_accel.plot(s_values, j_h_high, color="tab:red", linestyle="--",
+        #               label="$J_h(s)$ upper")
         ax_accel.set(xlabel="$s$", ylabel="$\\ddot{s}$", title="Acceleration intervals")
         ax_accel.grid(True)
         ax_accel.legend(ncol=2, fontsize="small")

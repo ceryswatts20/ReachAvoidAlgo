@@ -15,34 +15,43 @@ if __name__ == "__main__":
     path_type = "linear"
 
     reachAvoidSet = ReachAvoidSet(PARAMETERS_FILE, q_s_rad, angle_unit, path_type, debug=True)
-    
     X_T = [0.8, 0.05, 4]
     reachAvoidSet.compute(X_T)
     
     acceleration_boundaries = ReachAvoidAccelerationBoundaries(reachAvoidSet)
     fig, (ras_ax, accel_ax) = acceleration_boundaries.plot(q_s, angle_unit, path_type, False)
-    upper_boundary = acceleration_boundaries.H
-    lower_boundary = acceleration_boundaries.L
+    upper_speed_boundary = lambda s: np.sqrt(acceleration_boundaries.H(s))
+    lower_speed_boundary = lambda s: np.sqrt(acceleration_boundaries.L(s))
     
-    # Create controller
-    u = lambda t, x: HelperFunctions.basicController(t, x, upper_boundary, lower_boundary)
+    # Create nominal controller
+    blending_factor = lambda t, x: HelperFunctions.basicController(t, x, upper_speed_boundary, lower_speed_boundary)
     # Define the stop events the trajectory
-    events = [X_T[0], upper_boundary, lower_boundary]
+    events = [X_T[0], upper_speed_boundary, lower_speed_boundary]
     x0 = np.array([0, 0])  # Initial state
     # Compute the trajectory using the computed control input
-    trajectory = reachAvoidSet.reach_calc.integrate(x0, u, events=events, direction='forward')
+    trajectory = reachAvoidSet.reach_calc.integrate(x0, blending_factor, events=events, direction='forward')
     
-    s_values = np.linspace(0, X_T[0], 500)
-    upper_values = [upper_boundary(s) for s in s_values]
-    lower_values = [lower_boundary(s) for s in s_values]
-    ras_ax.plot(trajectory[:, 0], trajectory[:, 1], label="Basic Controller Trajectory", color='orange')
+    # Plot the trajectory given by the nominal controller
+    ras_ax.plot(trajectory[:, 0], trajectory[:, 1] ** 2, label="Basic Controller Trajectory", color="black")
     ras_ax.legend()
     
-    u_values = np.array([u(0.0, state) for state in trajectory])
+    # Plot the path acceleration along the trajectory.
+    u_values = np.array([blending_factor(0.0, state) for state in trajectory])
+    trajectory_accelerations = []
+    for state, u in zip(trajectory, u_values):
+        accel_min, accel_max = reachAvoidSet.simulator.get_accel_bounds(
+            state[0], state[1], q_s_rad, angle_unit, path_type
+        )
+        trajectory_accelerations.append(accel_min + u * (accel_max - accel_min))
+        
+    accel_ax.plot(
+        trajectory[:, 0],
+        trajectory_accelerations,
+        color="tab:purple",
+        label="u (Nominal Controller) Acceleration",
+    )
     u_ax = accel_ax.twinx()
-    u_ax.plot(trajectory[:, 0], u_values, color="tab:purple", label="Basic Controller $u$")
-    u_ax.set_ylabel("Controller $u$")
-    u_ax.set_ylim(0, 1)
+    # u_ax.plot(trajectory[:, 0], u_values, color="tab:green", label="Control blend $u$")
     lines, labels = accel_ax.get_legend_handles_labels()
     u_lines, u_labels = u_ax.get_legend_handles_labels()
     accel_ax.legend(lines + u_lines, labels + u_labels)

@@ -53,6 +53,9 @@ if __name__ == "__main__":
         C_l = lambda x1: np.zeros_like(x1)
         C_l_coeffs = np.zeros(poly_degree + 1)
         C_u, C_u_coeffs = simulator.create_boundary_function(V_u, True, lipschitz_const, x1_star, poly_degree)
+        # TODO
+        C_u_test = simulator.test_calculate_upper_boundary(initial_guess, q_s_rad, "radians", "linear")
+        
 
         print("\n--- Finding roots of S(x) on the boundaries ---")
         reach_calc = ReachabilityCalculator(C_u, C_l, simulator, C_u_coeffs, C_l_coeffs, q_s, "radians", "linear")
@@ -114,6 +117,7 @@ if __name__ == "__main__":
         # Right Subplot - Lower roots
         ax1.plot(x1_fine, C_u(x1_fine), 'r--', label='$C_u(x_1)$')
         ax1.plot(x1_fine, C_l(x1_fine), 'm--', label='$C_l(x_1)$')
+        ax1.plot(x1_fine, C_u_test(x1_fine), 'c--', label='$C_u^{test}(x_1)$')
 
         # Plot lower roots
         if roots_lower:
