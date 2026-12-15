@@ -1,4 +1,5 @@
-from typing import Set, Callable, Literal
+from typing import Callable, Literal
+from numpy.typing import NDArray
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -77,28 +78,38 @@ class ReachAvoidAccelerationBoundaries:
         
         # TODO: Work out saftey margin. L and H should be lipschitz continuous so we should be able to get a lipschitz constant.
         # Verify that L and H are Lipschitz continuous on each partition interval.
-        L_continuous, L_lip_const = HelperFunctions.is_lipschitz_continuous(self.w_ras["L"])
         H_continuous, H_lip_const = HelperFunctions.is_lipschitz_continuous(self.w_ras["H"])
+        L_continuous, L_lip_const = HelperFunctions.is_lipschitz_continuous(self.w_ras["L"])
         # Create polynomial approximations of the upper and lower reach-avoid boundaries in terms of w.
         self._H, self._H_coeffs = self._simulator.create_boundary_function(
-            set(self.w_ras["H"]),
+            self.w_ras["H"],
             is_upper=True,
             lipschitz_const=0,
         )
         self._L, self._L_coeffs = self._simulator.create_boundary_function(
-            set(self.w_ras["L"]),
+            self.w_ras["L"],
             is_upper=False,
             lipschitz_const=0,
         )
+        # Compute the derivative of H(s) for geometric conditions.
+        self._dH_coeffs: NDArray[np.float64] = np.polyder(self._H_coeffs)
+        self._H_prime: Callable[[float], float] = lambda s: float(np.polyval(self._dH_coeffs, s))
+        # Compute the derivative of L(s) for geometric conditions.
+        self._dL_coeffs: NDArray[np.float64] = np.polyder(self._L_coeffs)
+        self._L_prime: Callable[[float], float] = lambda s: float(np.polyval(self._dL_coeffs, s))
+        
+        # Define the geometric conditions for the upper and lower half-lines.
+        self._G_h: Callable[[float], tuple[float, float]] = lambda s: (-np.inf, self._H_prime(s) / 2)
+        self._G_l: Callable[[float], tuple[float, float]] = lambda s: (self._L_prime(s) / 2, np.inf)
             
 
     @staticmethod
-    def _to_w(points: Set[tuple]) -> list[tuple[float, float]]:
+    def _to_w(points: list[tuple[float, float]]) -> list[tuple[float, float]]:
         """
         Convert reach-avoid boundaries from (s, velocity) to (s, w = velocity^2) and sort by s.
 
         Args:
-            points (Set[tuple]): Reach-avoid set boundary points in (s, velocity).
+            points (list[tuple[float, float]]): Reach-avoid set boundary points in (s, velocity).
 
         Raises:
             ValueError: Boundary points must be non-empty, finite, and contain non-negative velocities to convert to w.
@@ -106,19 +117,23 @@ class ReachAvoidAccelerationBoundaries:
         Returns:
             list[tuple[float, float]]: s, w pairs sorted by s, where w = velocity^2.
         """
-        
         if not points:
             raise ValueError("Reach-avoid boundaries must not be empty.")
-
+        
+        # Convert the list of points to a NumPy array
         values = np.asarray(list(points), dtype=float)
+        # Check the array shape and that all values are not NaN, infinity or -infinity.
         if values.ndim != 2 or values.shape[1] != 2 or not np.isfinite(values).all():
             raise ValueError("Each reach-avoid boundary must contain finite (s, velocity) points.")
-        
+        # Check that all velocities are non-negative to convert to w.
         if np.any(values[:, 1] < -1e-10):
             raise ValueError("Reach-avoid velocities must be non-negative to convert to w.")
-
-        values[:, 1] = values[:, 1] ** 2
         
+        # Convert velocities to w = velocity^2 for the second column of the array.
+        # Use np.maximum to ensure that any small negative values due to numerical errors are treated as zero before squaring.
+        values[:, 1] = np.maximum(values[:, 1], 0.0) ** 2
+        
+        # Return the converted values as a sorted list of tuples by s.
         return sorted(map(tuple, values))
 
     def _validate_s(self, s: float) -> float:
@@ -144,12 +159,29 @@ class ReachAvoidAccelerationBoundaries:
     
     def H(self, s: float) -> float:
         """Return the upper reach-avoid boundary in w."""
-        return float(np.polyval(self._H_coeffs, self._validate_s(s)))
+        return float(self._H(self._validate_s(s)))
 
     def L(self, s: float) -> float:
         """Return the lower reach-avoid boundary in w."""
-        return float(np.polyval(self._L_coeffs, self._validate_s(s)))
+        return float(self._L(self._validate_s(s)))
 
+    def G_h(self, s: float) -> tuple[float, float]:
+            """
+            Return the upper half-line geometric condition - (-infinity, H'(s)/2].
+            
+            Args:
+                s (float): The path position.
+                
+            Raises:
+                ValueError: If s is not finite or outside the range of [s_min, s_max].
+            
+            Returns:
+                tuple[float, float]: The upper half-line geometric condition (-infinity, H'(s)/2] at s.
+            """
+            s = self._validate_s(s)
+            
+            return -np.inf, self._H_prime(s) / 2
+        
     def G_l(self, s: float) -> tuple[float, float]:
         """
         Return lower half-line geometric condition - [L'(s)/2, infinity).
@@ -164,38 +196,17 @@ class ReachAvoidAccelerationBoundaries:
             tuple[float, float]: The lower half-line geometric condition [L'(s)/2), infinity) at s.
         """
         s = self._validate_s(s)
-        # Compute the derivative of L(s) using the polynomial coefficients and divide by 2 to get L'(s)/2.
-        L_prime = lambda s: float(np.polyval(np.polyder(self._L_coeffs), s) / 2)
         
-        return L_prime(s), np.inf
+        return self._L_prime(s) / 2, np.inf
 
-    def G_h(self, s: float) -> tuple[float, float]:
-        """
-        Return the upper half-line geometric condition - (-infinity, H'(s)/2].
-        
-        Args:
-            s (float): The path position.
-            
-        Raises:
-            ValueError: If s is not finite or outside the range of [s_min, s_max].
-        
-        Returns:
-            tuple[float, float]: The upper half-line geometric condition (-infinity, H'(s)/2] at s.
-        """
-        s = self._validate_s(s)
-        # Compute the derivative of H(s) using the polynomial coefficients and divide by 2 to get H'(s)/2.
-        H_prime = lambda s: float(np.polyval(np.polyder(self._H_coeffs), s) / 2)
-        
-        return -np.inf, H_prime(s)
-    
-    def A(self, s: float, w: float, q_s: Callable, angle_unit: Literal["degrees", "radians"], path_type: Literal["linear", "quadratic"]) -> tuple[float, float] | None:
+    def A(self, s: float, w: float, q_s: Callable[[float], NDArray[np.float64]], angle_unit: Literal["degrees", "radians"], path_type: Literal["linear", "quadratic"]) -> tuple[float, float] | None:
         """
         Find the torque-feasible acceleration interval at (s, w) along a given path q(s).
         
         Args:
             s (float): The path position.
             w (float): The squared path velocity (w = s_dot^2).
-            q_s (Callable): The path function.
+            q_s (Callable[[float], NDArray[np.float64]]): Path function that maps a scalar s in [0, 1] to a point in the configuration space. The function should return a numpy array of shape (N_joints, ) representing the configuration at s.
             angle_unit (Literal["degrees", "radians"]): The unit of angles for the path function.
             path_type (Literal["linear", "quadratic"]): The type of path.
             
@@ -207,7 +218,7 @@ class ReachAvoidAccelerationBoundaries:
         """
         s = self._validate_s(s)
         w = float(w)
-        
+        # Check w is not NaN, infinity, -infinity or negative.
         if not np.isfinite(w) or w < 0:
             raise ValueError("w must be a finite, non-negative value.")
 
@@ -259,21 +270,21 @@ class ReachAvoidAccelerationBoundaries:
             tuple[float, float] | None: The upper compatibility interval (l_h, r_h) at s, or None if no feasible acceleration exists.
         """
         s = self._validate_s(s)
-        # If H(s) < 0, then the upper reach-avoid boundary is below the path, and no feasible acceleration exists.
+        # If H(s) < 0, then no feasible acceleration exists.
         # If H(s) <= L(s), then the reach-avoid set is empty at this s, and no feasible acceleration exists.
         if self.H(s) < 0 or self.H(s) <= self.L(s):
             return None
         
         return HelperFunctions.findIntervalIntersection(self.A(s, self.H(s), q_s, angle_unit, path_type), self.G_h(s))
 
-    def K(self, s: float, w: float, q_s: Callable, angle_unit: Literal["degrees", "radians"], path_type: Literal["linear", "quadratic"]) -> tuple[float, float] | None:
+    def K(self, s: float, w: float, q_s: Callable[[float], NDArray[np.float64]], angle_unit: Literal["degrees", "radians"], path_type: Literal["linear", "quadratic"]) -> tuple[float, float] | None:
         """
         Find the admissible controller values (i.e u) throughout the compatibility intervals for a given path, that keeps it within the nominal reach-avoid set.
 
         Args:
             s (float): The path position.
             w (float): The squared path velocity (w = s_dot^2).
-            q_s (Callable): The path function.
+            q_s (Callable[[float], NDArray[np.float64]]): Path function that maps a scalar s in [0, 1] to a point in the configuration space. The function should return a numpy array of shape (N_joints, ) representing the configuration at s.
             angle_unit (Literal["degrees", "radians"]): The unit of angles for the path function.
             path_type (Literal["linear", "quadratic"]): The type of path.
 

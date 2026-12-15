@@ -18,12 +18,12 @@ if __name__ == "__main__":
 
     reachAvoidSet = ReachAvoidSet(PARAMETERS_FILE, q_s_rad, angle_unit, path_type, debug=True)
     X_T = [0.8, 0.05, 4]
-    reachAvoidSet.compute(X_T)
+    R = reachAvoidSet.compute(X_T)
     
     acceleration_boundaries = ReachAvoidAccelerationBoundaries(reachAvoidSet, True)
-    fig, (ras_ax, accel_ax) = acceleration_boundaries.plot(q_s, angle_unit, path_type, False)
-    upper_speed_boundary = lambda s: np.sqrt(acceleration_boundaries.H(s))
-    lower_speed_boundary = lambda s: np.sqrt(acceleration_boundaries.L(s))
+    fig, (ras_ax, accel_ax) = acceleration_boundaries.plot(q_s, angle_unit, path_type, True)
+    upper_speed_boundary: Callable[[float], float] = lambda s: np.sqrt(acceleration_boundaries.H(s))
+    lower_speed_boundary: Callable[[float], float] = lambda s: np.sqrt(acceleration_boundaries.L(s))
     
     # Create nominal controller
     blending_factor = lambda t, x: HelperFunctions.basicController(t, x, upper_speed_boundary, lower_speed_boundary)
@@ -32,9 +32,15 @@ if __name__ == "__main__":
     x0 = np.array([0, 0])  # Initial state
     # Compute the trajectory using the computed control input
     trajectory = reachAvoidSet.reach_calc.integrate(x0, blending_factor, events=events, direction='forward')
+    # Conver the trajectory to terms of (s, w = velocity^2) for plotting
+    trajectory[:, 1] = trajectory[:, 1] ** 2
     
     # Plot the trajectory given by the nominal controller
-    ras_ax.plot(trajectory[:, 0], trajectory[:, 1] ** 2, label="Basic Controller Trajectory", color="black")
+    ras_ax.plot(trajectory[:, 0], trajectory[:, 1], label="Basic Controller Trajectory", color="black")
+    # Plot the original reach-avoid set boundaries
+    # x1_u, x2_u = zip(*R['Z_u'])
+    # x1_l, x2_l = zip(*R['Z_l'])
+    # ras_ax.plot(x1_u, x2_u, label="Reach-Avoid Upper Boundary", color="tab:blue")
     ras_ax.legend()
     
     # Plot the path acceleration along the trajectory.
