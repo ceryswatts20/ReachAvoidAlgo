@@ -1,4 +1,6 @@
+from collections.abc import Callable
 from pathlib import Path
+from numpy.typing import NDArray
 import numpy as np
 import matplotlib.pyplot as plt
 from reach_avoid.reach_avoid_set import ReachAvoidSet
@@ -9,8 +11,8 @@ PARAMETERS_FILE = Path(__file__).resolve().parents[1] / "data" / "parameters.txt
 if __name__ == "__main__":
     q_start = np.array([0, 0])
     q_end = np.array([150, 90])
-    q_s = lambda s: q_start + s * (q_end - q_start)
-    q_s_rad = lambda s: np.deg2rad(q_s(s))
+    q_s: Callable[[float], NDArray[np.float64]] = lambda s: q_start + s * (q_end - q_start)
+    q_s_rad: Callable[[float], NDArray[np.float64]] = lambda s: np.deg2rad(q_s(s))
     angle_unit = "radians"
     path_type = "linear"
 
@@ -18,7 +20,7 @@ if __name__ == "__main__":
     X_T = [0.8, 0.05, 4]
     reachAvoidSet.compute(X_T)
     
-    acceleration_boundaries = ReachAvoidAccelerationBoundaries(reachAvoidSet)
+    acceleration_boundaries = ReachAvoidAccelerationBoundaries(reachAvoidSet, True)
     fig, (ras_ax, accel_ax) = acceleration_boundaries.plot(q_s, angle_unit, path_type, False)
     upper_speed_boundary = lambda s: np.sqrt(acceleration_boundaries.H(s))
     lower_speed_boundary = lambda s: np.sqrt(acceleration_boundaries.L(s))

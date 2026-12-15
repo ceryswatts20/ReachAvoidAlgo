@@ -1,8 +1,9 @@
 from typing import Callable, Literal
+from numpy.typing import NDArray
 
 import numpy as np
 from scipy.optimize import root_scalar
-from scipy.integrate import solve_bvp, solve_ivp
+from scipy.integrate import solve_ivp
 
 from . import helper_functions as HelperFunctions
 from .simulator import Simulator
@@ -379,7 +380,7 @@ class ReachabilityCalculator:
 
         return events
     
-    def integrate(self, x0: np.ndarray, u: int | float | Callable, direction: str, events: int | float | list[float | Callable]=None) -> np.ndarray:
+    def integrate(self, x0: NDArray[np.float64], u: int | float | Callable, direction: str, events: int | float | list[float | Callable]=None) -> np.ndarray:
         """
         Integrates the system dynamics from x0 until an event occurs.
 

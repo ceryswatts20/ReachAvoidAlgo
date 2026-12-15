@@ -1,5 +1,6 @@
-import numpy as np
 from typing import Callable
+from numpy.typing import NDArray
+import numpy as np
 
 def load_parameters_from_file(filepath):
     # Dictionary to hold extracted parameters
@@ -154,7 +155,7 @@ def slice(states, interval: list):
         raise ValueError("The 'states' parameter must be either a list or a function.")
     
     
-def is_lipschitz_continuous(q_s: Callable, num_samples: int=1000, diff_h: float=1e-6) -> tuple[bool, float | None]:
+def is_lipschitz_continuous(q_s: Callable[[float], NDArray[np.float64]], num_samples: int=1000, diff_h: float=1e-6) -> tuple[bool, float | None]:
     """
     Numerically checks if a path q(s) is Lipschitz continuous for s = [0, 1] and returns the Lipschitz constant if found.
     Assumes the path itself is continuously differentiable.
@@ -205,7 +206,7 @@ def is_lipschitz_continuous(q_s: Callable, num_samples: int=1000, diff_h: float=
         return False, None
 
     # The Lipschitz constant is the max derivative norm (technically the constant is the smallest derivative norm but we use the max for practical purposes)
-    lipschitz_constant = np.max(norms)
+    lipschitz_constant: float = np.max(norms)
 
     # If the max norm is extremely large, it's numerically effectively unbounded
     if lipschitz_constant > 1e10: # Arbitrary threshold for practical "unboundedness"
@@ -213,7 +214,7 @@ def is_lipschitz_continuous(q_s: Callable, num_samples: int=1000, diff_h: float=
 
     return True, lipschitz_constant
 
-def basicController(t, x, Zu: Callable, Zl: Callable) -> float:
+def basicController(t, x: NDArray[np.float64], Zu: Callable[[float], float], Zl: Callable[[float], float]) -> float:
         """
         Compute blending factor y(x) ∈ [0, 1].
 

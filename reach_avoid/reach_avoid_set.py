@@ -1,4 +1,6 @@
-from typing import Callable, Dict, Literal, Set
+from collections.abc import Callable
+from typing import Literal
+from numpy.typing import NDArray
 
 import numpy as np
 import matplotlib.pyplot as plt
@@ -18,10 +20,10 @@ class ReachAvoidSet:
     def __init__(
         self,
         params_file: str,
-        q_s: Callable,
+        q_s: Callable[[float], NDArray[np.float64]],
         angle_unit: Literal["degrees", "radians"],
         path_type: Literal["linear"],
-        reachAvoidSet=None,
+        reachAvoidSet: "ReachAvoidSet | None" = None,
         *,
         debug: bool = False,
     ):
@@ -29,8 +31,8 @@ class ReachAvoidSet:
         Initialises the class by loading the system parameters and initilising the dynamics, simulator and reachability classes.
 
         Args:
-            params_file: Path to the parameters text file.
-            q_s: Path function returning joint angles in angle_unit.
+            params_file (str): Path to the parameters text file.
+            q_s (Callable[[float], NDArray[np.float64]]): Path function that maps a scalar s in [0, 1] to a point in the configuration space. The function should return a numpy array of shape (N_joints, ) representing the configuration at s.
             angle_unit: Required input unit for q_s: "degrees" or "radians".
             path_type: Type of path, currently only "linear" is supported.
             reachAvoidSet: Optional ReachAvoidSet instance to reuse boundaries and dynamics.
@@ -43,24 +45,24 @@ class ReachAvoidSet:
         # Initialise variables to store results
         self._T_star_u_arr = None
         self._T_star_l_arr = None
-        self._x_d = None
-        self._x_a = None
-        self.ras: Dict[str, set[tuple]] | None = None
+        self._x_d: tuple[float, float] = (0.0, 0.0)
+        self._x_a: tuple[float, float] = (0.0, 0.0)
+        self.ras: dict[str, list[tuple[float, float]]] | None = None
         self._C_u_coeffs = None
         self._C_l_coeffs = None
-        self.path_type = path_type
-        self.angle_unit = angle_unit
+        self.path_type: Literal["linear", "quadratic"] = path_type
+        self.angle_unit: Literal["degrees", "radians"] = angle_unit
         
-        self._debug = debug
+        self._debug: bool = debug
         
         # If a reachAvoidSet instance is provided, use it to initialise the class to save computation. This is useful for computing reach-avoid sets for different target sets without having to recompute the boundaries and dynamics.
         if reachAvoidSet is not None:
             if self._debug:
                 print("Initializing ReachAvoidSet with provided reachAvoidSet instance.")
             # Copy parameters from the provided reachAvoidSet instance
-            self.lipschitz_const = reachAvoidSet.lipschitz_const
+            self.lipschitz_const: float = reachAvoidSet.lipschitz_const
             # Path function
-            self.q_s = reachAvoidSet.q_s
+            self.q_s: Callable[[float], np.ndarray[np.float64]] = reachAvoidSet.q_s
             # Robot Dynamics
             self._robot_dynamics = reachAvoidSet._robot_dynamics
             # Simulator
@@ -83,7 +85,7 @@ class ReachAvoidSet:
                 max_tau,
             ) = HelperFunctions.load_parameters_from_file(params_file)
             
-            self.q_s = q_s if angle_unit == "radians" else lambda s: np.deg2rad(q_s(s))
+            self.q_s: Callable[[float], NDArray[np.float64]] = q_s if angle_unit == "radians" else lambda s: np.deg2rad(q_s(s))
             q_start = self.q_s(0)
             q_end = self.q_s(1)
             
@@ -98,12 +100,12 @@ class ReachAvoidSet:
                 print("Max Torques (max_tau):", max_tau)
 
             # Check Lipschitz continuity of the path
-            lipschitz = HelperFunctions.is_lipschitz_continuous(self.q_s)
+            lipschitz: tuple[bool, float | None] = HelperFunctions.is_lipschitz_continuous(self.q_s)
             # If the path is not Lipschitz continuous, raise an error as the algorithm relies on this property
             if not lipschitz[0]:
                 raise ValueError("Path is not Lipschitz continuous.")
             # Store the Lipschitz constant for later use in boundary adjustments
-            self.lipschitz_const = lipschitz[1]
+            self.lipschitz_const: float = lipschitz[1]
 
             # Robot Dynamics and Simulator
             self._robot_dynamics = ManipulatorDynamics(m, L, robot_type)
@@ -149,15 +151,16 @@ class ReachAvoidSet:
         if self._debug:
             print(f"Lipschitz constant: {self.lipschitz_const:.4f}")
 
-    def compute(self, X_T: list, boundaries: list[Callable] = None) -> Dict[str, Set[tuple]]:
+    def compute(self, X_T: list, boundaries: list[Callable] | None = None) -> dict[str, list[tuple[float, float]]]:
         """
         Computes the reach-avoid set for a given target set i.e R(X_T).
 
         Args:
             X_T (list): Target set [x1_target, x2_min, x2_max].
+            boundaries (list[Callable], optional): Optional list containing the upper and lower boundary functions. If provided, these boundaries will be used instead of the default VLC boundaries. Used to reuse boundaries if they overlap with the new reach-avoid set's boundaries.
 
         Returns:
-            Dictionary[str, tuple]: The reach-avoid set R(X_T) as a dictionary with keys 'Z_u' and 'Z_l' for the upper and lower reach-avoid sets boundaries respectively.
+            dict[str, list[tuple[float, float]]]: The reach-avoid set R(X_T) as a dictionary with keys 'Z_u' and 'Z_l' for the upper and lower reach-avoid sets boundaries respectively. Stored as lists of tuples containing (x1, x2) pairs. e.g {"Z_u": [(0.0, 1.0), (0.5, 4.0)]}
         """
         # Initialise the reachability calculator
         reach_calc = self.reach_calc
@@ -281,7 +284,10 @@ class ReachAvoidSet:
                 if self._debug:
                     print("x_d is not on the upper boundary.")
                 Z_u = T_star_u
-
+        
+        # Convert Z_u and Z_l to sorted lists for easier plotting and analysis
+        Z_u = sorted(map(tuple, Z_u))
+        Z_l = sorted(map(tuple, Z_l))
         # Store and return the most recently computed reach-avoid set.
         self.ras = {
             'Z_u': Z_u,
@@ -319,7 +325,7 @@ class ReachAvoidSet:
         
         return [x1, min_x2, max_x2]
 
-    def plot(self, show_boundaries: bool, show_intervals: bool, show_trajectories: bool, X_T: list | None = None, ras : Dict[str, tuple] | None = None, trajectory: np.ndarray | None = None, title: str = "Reach-Avoid Set $\\mathcal{R}(\\mathcal{X}_T)$", ax: plt.Axes | None = None):
+    def plot(self, show_boundaries: bool, show_intervals: bool, show_trajectories: bool, X_T: list | None = None, ras : dict[str, tuple] | None = None, trajectory: np.ndarray | None = None, title: str = "Reach-Avoid Set $\\mathcal{R}(\\mathcal{X}_T)$", ax: plt.Axes | None = None):
         """
         Plots the reach-avoid set and associated curves.
 

@@ -1,4 +1,5 @@
-from typing import Callable, Literal, Set
+from typing import Callable, Literal
+from numpy.typing import NDArray
 
 import numpy as np
 
@@ -157,22 +158,24 @@ class Simulator:
     # TODO: Can we use CVXPY to solve as a linear problem instead of using SLSQP? This should be more efficient. A@c - v_data to v_data - A@c
     @staticmethod
     def _create_constrained_polynomial(
-        x1_data: np.ndarray,
-        v_data: np.ndarray,
+        x1_data: NDArray[np.float64],
+        v_data: NDArray[np.float64],
         degree: int,
         fit_below_data: bool,
-    ):
+    ) -> tuple[Callable[[float], float], NDArray[np.float64]]:
         """
         Creates a polynomial approximation P(x1) for a given set, v_data, at x1 using the constrained least squares, ensuring P(x1_i) <= v_data[i] for all i.
         
         Args:
-            x1_data (np.ndarray): Discrete x1 values.
-            v_data (np.ndarray): Corresponding x2 values from boundary sets V (e.g., velocity limits).
+            x1_data (NDArray[np.float64]): Discrete x1 values.
+            v_data (NDArray[np.float64]): Corresponding x2 values from boundary sets V (e.g., velocity limits).
             degree (int): Degree of the polynomial to fit.
             fit_below_data (bool): If true constrain P <= v_data; otherwise P >= v_data.
             
         Returns:
-            A callable function representing the polynomial and its coefficients.
+            tuple: A tuple containing:
+                - A callable function representing the polynomial P(x1).
+                - The coefficients of the polynomial as an NDArray of floats.
         """
         # Create the Vandermonde matrix A, where A @ c gives the polynomial values
         A = np.vander(x1_data, degree + 1)
@@ -209,7 +212,7 @@ class Simulator:
                 f"Constrained polynomial optimization failed: {result.message}"
             )
         
-        c_optimal = result.x
+        c_optimal: NDArray[np.float64] = result.x
         if not np.isfinite(c_optimal).all():
             raise RuntimeError("Constrained polynomial optimization returned non-finite coefficients.")
 
@@ -226,12 +229,12 @@ class Simulator:
 
     def create_boundary_function(
         self,
-        boundary_pts: np.ndarray | Set,
+        boundary_pts: NDArray[np.float64] | set[tuple[float, float]] | list[tuple[float, float]],
         is_upper: bool,
         lipschitz_const: float,
-        x1_pts: np.ndarray = None,
+        x1_pts: NDArray[np.float64] | None = None,
         degree: int = 10,
-    ) -> tuple[Callable, np.ndarray]:
+    ) -> tuple[Callable[[float], float], NDArray[np.float64]]:
         """
         Create a polynomial boundary function with a safety margin.
         
@@ -240,27 +243,25 @@ class Simulator:
         polynomial downward; for lower boundaries, upward.
         
         Args:
-            boundary_pts (np.ndarray | Set): Boundary points. Either a numpy array
-                of x2 values or a set of (x1, x2) tuples. If set, tuples are 
-                automatically sorted and unpacked.
+            boundary_pts (NDArray[np.float64] | set[tuple[float, float]] | list[tuple[float, float]]): Boundary points. Either a numpy array
+                of x2 values, a set of (x1, x2) tuples or a list of (x1, x2) tuples.
             is_upper (bool): True if boundary_pts is an upper boundary, False if lower.
             lipschitz_const (float): Lipschitz constant for safety margin calculation.
-            x1_pts (np.ndarray, optional): x1 coordinate points. Required if 
-                boundary_pts is a numpy array. Defaults to None.
+            x1_pts (NDArray[np.float64], optional): x1 coordinate points. Required if boundary_pts is a numpy array. Defaults to None.
             degree (int, optional): Polynomial degree. Defaults to 10.
         
         Returns:
             tuple: A tuple containing:
                 - boundary (callable): Adjusted boundary polynomial function.
-                - coeffs_adjusted (np.ndarray): Polynomial coefficients with margin applied.
+                - coeffs_adjusted (NDArray[np.float64]): Polynomial coefficients with margin applied.
         
         Raises:
             ValueError: If x1_pts is None when boundary_pts is a numpy array.
         
         """
         
-        # If boundary_pts is a set
-        if isinstance(boundary_pts, set):
+        # If boundary_pts is a set or list of tuples, convert it to a sorted numpy array of x2 values
+        if isinstance(boundary_pts, (set, list)):
             # Convert set of (x1, x2) tuples to 2 arrays of x1 and x2 pts
             x1_pts, boundary_pts = np.array(list(zip(*sorted(boundary_pts))))
             
@@ -272,7 +273,7 @@ class Simulator:
         
         # Safety margin based on Lipschitz constant that accounts for the gap between the polynomial approximation and the true VLC. 
         # This is a conservative estimate of how much the function values could change between the sampled points, which helps ensure that our computed boundaries are safe.
-        safety_diff = lipschitz_const * (x1_pts[1] - x1_pts[0]) / 2
+        safety_diff: float = (lipschitz_const * (x1_pts[1] - x1_pts[0])) / 2
         
         if self._debug:
             print("Upper boundary" if is_upper else "Lower boundary")
@@ -292,7 +293,7 @@ class Simulator:
             print(f"Adjusted coefficients: {coeffs_adjusted}")
 
         # Create the adjusted boundary function with the safety margin
-        boundary = lambda x1: np.polyval(coeffs_adjusted, x1)
+        boundary: Callable[[float], float] = lambda x1: np.polyval(coeffs_adjusted, x1)
         
         return boundary, coeffs_adjusted
     

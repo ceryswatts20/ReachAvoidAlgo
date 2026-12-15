@@ -39,13 +39,13 @@ class ReachAvoidAccelerationBoundaries:
                 "ReachAvoidAccelerationBoundaries."
             )
         
-        self._debug = debug
+        self._debug: bool = debug
         self._simulator = reach_avoid_set.simulator
         # lipschitz_const = float(reach_avoid_set.lipschitz_const)
         # if not np.isfinite(lipschitz_const) or lipschitz_const < 0:
         #     raise ValueError("ReachAvoidSet must provide a finite, non-negative Lipschitz constant.")
         # Convert reach-avoid boundaries from (s, velocity) to (s, w = velocity^2).
-        self.w_ras = {
+        self.w_ras: dict[str, list[tuple[float, float]]] = {
             "H": self._to_w(reach_avoid_set.ras["Z_u"]),
             "L": self._to_w(reach_avoid_set.ras["Z_l"]),
         }
@@ -60,6 +60,20 @@ class ReachAvoidAccelerationBoundaries:
         )
         if self._s_min >= self._s_max:
             raise ValueError("Z_u and Z_l must overlap over a non-zero s interval.")
+        
+        
+        if self._debug:
+            print(f"min(point[0] for point in self.w_ras['H']) = {min(point[0] for point in self.w_ras['H'])}")
+            print(f"min(point[0] for point in self.w_ras['L']) = {min(point[0] for point in self.w_ras['L'])}")
+            print(f"max(point[0] for point in self.w_ras['H']) = {max(point[0] for point in self.w_ras['H'])}")
+            print(f"max(point[0] for point in self.w_ras['L']) = {max(point[0] for point in self.w_ras['L'])}")
+            
+            print(f"ReachAvoidAccelerationBoundaries initialized with s_min={self._s_min}, s_max={self._s_max}")
+            print(f"ReachAvoidSet.ras type : {type(reach_avoid_set.ras)}")
+            print(f"ReachAvoidSet.ras Z_u/Z_l type : {type(reach_avoid_set.ras['Z_u'])}/{type(reach_avoid_set.ras['Z_l'])}")
+            print(f"ReachAvoidSet.ras Z_u[0]/Z_l[0] type : = {type(reach_avoid_set.ras['Z_u'][0])}/{type(reach_avoid_set.ras['Z_l'][0])}")
+            print(f"ReachAvoidSet.ras Z_u[0][0]/Z_l[0][0] type : = {type(reach_avoid_set.ras['Z_u'][0][0])}/{type(reach_avoid_set.ras['Z_l'][0][0])}")
+            print(f"ReachAvoidSet.ras Z_u[0] : = {reach_avoid_set.ras['Z_u'][0]}")
         
         # TODO: Work out saftey margin. L and H should be lipschitz continuous so we should be able to get a lipschitz constant.
         # Verify that L and H are Lipschitz continuous on each partition interval.
@@ -76,6 +90,7 @@ class ReachAvoidAccelerationBoundaries:
             is_upper=False,
             lipschitz_const=0,
         )
+            
 
     @staticmethod
     def _to_w(points: Set[tuple]) -> list[tuple[float, float]]:
@@ -102,7 +117,8 @@ class ReachAvoidAccelerationBoundaries:
         if np.any(values[:, 1] < -1e-10):
             raise ValueError("Reach-avoid velocities must be non-negative to convert to w.")
 
-        values[:, 1] = np.maximum(values[:, 1], 0.0) ** 2
+        values[:, 1] = values[:, 1] ** 2
+        
         return sorted(map(tuple, values))
 
     def _validate_s(self, s: float) -> float:
