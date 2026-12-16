@@ -293,6 +293,11 @@ class ReachAvoidSet:
             'Z_u': Z_u,
             'Z_l': Z_l
         }
+        
+        if self._debug:
+            print(f"Z_u[0]: ({float(Z_u[0][0])}, {float(Z_u[0][1])}) \t Z_u[-1]: ({float(Z_u[-1][0])}, {float(Z_u[-1][1])})")
+            print(f"Z_l[0]: ({float(Z_l[0][0])}, {float(Z_l[0][1])}) \t Z_l[-1]: ({float(Z_l[-1][0])}, {float(Z_l[-1][1])})")
+            
         return self.ras
         
     def getTargetSet(self, x1: float | int, boundaries: list[Callable]=None, tol=1e-2) -> list[float | int]:

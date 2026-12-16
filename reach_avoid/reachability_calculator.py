@@ -18,8 +18,8 @@ class ReachabilityCalculator:
     Initialises the class
 
     Args:
-        C_u_func (callable): The upper velocity limit function C_u(s).
-        C_l_func (callable): The lower velocity limit function C_l(s).
+        C_u_func (Callable): The upper velocity limit function C_u(s).
+        C_l_func (Callable): The lower velocity limit function C_l(s).
         simulator (Simulator): Instance for getting accel bounds L and U.
         C_u_coeffs (np.ndarray): The coefficients of the C_u polynomial.
         C_l_coeffs (np.ndarray): The coefficients of the C_l polynomial.
@@ -27,7 +27,7 @@ class ReachabilityCalculator:
         angle_unit (Literal["degrees", "radians"]): The unit of angles for the path function.
         path_type (Literal["linear", "quadratic"]): The type of path.
     """
-    def __init__(self, C_u_func: callable, C_l_func: callable, boundarySim: Simulator, C_u_coeffs: np.ndarray, C_l_coeffs: np.ndarray, q_s: Callable, angle_unit: Literal["degrees", "radians"], path_type: Literal["linear"] = "linear"):
+    def __init__(self, C_u_func: Callable, C_l_func: Callable, boundarySim: Simulator, C_u_coeffs: np.ndarray, C_l_coeffs: np.ndarray, q_s: Callable, angle_unit: Literal["degrees", "radians"], path_type: Literal["linear"] = "linear"):
         if angle_unit not in ("degrees", "radians"):
             raise ValueError("angle_unit must be 'degrees' or 'radians'.")
         
@@ -337,7 +337,7 @@ class ReachabilityCalculator:
         x2 = float(x[1])
         return float(x2 - boundary(x1))
     
-    def _make_events(self, x1_target: float = None, upper_boundary: Callable = None, lower_boundary: Callable = None):
+    def _make_events(self, x1_target: float | None, upper_boundary: Callable | None, lower_boundary: Callable | None) -> list[Callable]:
         """
         Creates and configures ODE stop event functions.
         
@@ -380,7 +380,7 @@ class ReachabilityCalculator:
 
         return events
     
-    def integrate(self, x0: NDArray[np.float64], u: int | float | Callable, direction: str, events: int | float | list[float | Callable]=None) -> np.ndarray:
+    def integrate(self, x0: NDArray[np.float64], u: int | float | Callable, direction: str, events: int | float | list[float | Callable] | None=None) -> NDArray[np.float64]:
         """
         Integrates the system dynamics from x0 until an event occurs.
 
@@ -408,6 +408,7 @@ class ReachabilityCalculator:
             events = self._make_events(x1_target, upper_boundary, lower_boundary)
         else:
             events = None
+            x1_target = None
         # Large time span to ensure we integrate until an event occurs
         tspan = (0.0, 10.0)
         # Integrate the dynamics using solve_ivp with the defined events
@@ -422,10 +423,21 @@ class ReachabilityCalculator:
             atol=1e-8,
         )
         # Create a dense time array for smooth trajectories up to the event time
-        t_dense = np.linspace(sol.t[0], sol.t[-1], 500)
-        
-        # Return the trajectory as an array of shape (N, 2)
-        return sol.sol(t_dense).T
+        t_dense: NDArray[np.float64] = np.linspace(sol.t[0], sol.t[-1], 500)
+        # Evaluate the solution at the dense time points to get the trajectory
+        trajectory: NDArray[np.float64] = sol.sol(t_dense).T
+        # _make_events always places the x1 target after x2=0.
+        target_event_index = 1  
+        # If x1_target is specified and the target event was triggered, update the last point of the trajectory to match x1_target.
+        if (
+            x1_target is not None
+            and len(sol.t_events) > target_event_index
+            and sol.t_events[target_event_index].size > 0
+        ):
+            trajectory[-1] = sol.y_events[target_event_index][-1]
+            trajectory[-1, 0] = float(x1_target)
+
+        return trajectory
         
     
     """

@@ -26,7 +26,7 @@ class ReachAvoidAccelerationBoundaries:
         Raises:
             TypeError: If reach_avoid_set is not a ReachAvoidSet instance.
             RuntimeError: If the ReachAvoidSet instance does not have computed reach-avoid boundaries (Z_u and Z_l).
-            ValueError: If the ReachAvoidSet does not provide a finite, non-negative Lipschitz constant, or if Z_u and Z_l do not overlap over a non-zero s interval.
+            ValueError: If the ReachAvoidSet does not provide a finite, non-negative Lipschitz constant, or if Z_u and Z_l do not overlap over the entire s interval.
         """
         if not isinstance(reach_avoid_set, ReachAvoidSet):
             raise TypeError("reach_avoid_set must be a ReachAvoidSet instance.")
@@ -39,7 +39,7 @@ class ReachAvoidAccelerationBoundaries:
                 "ReachAvoidSet.compute() must be called before creating "
                 "ReachAvoidAccelerationBoundaries."
             )
-        
+        self._tol: float = 1e-12
         self._debug: bool = debug
         self._simulator = reach_avoid_set.simulator
         # lipschitz_const = float(reach_avoid_set.lipschitz_const)
@@ -50,36 +50,38 @@ class ReachAvoidAccelerationBoundaries:
             "H": self._to_w(reach_avoid_set.ras["Z_u"]),
             "L": self._to_w(reach_avoid_set.ras["Z_l"]),
         }
-        # Confirm that the upper and lower reach-avoid boundaries overlap over a non-zero s interval.
-        self._s_min = max(
-            min(point[0] for point in self.w_ras["H"]),
-            min(point[0] for point in self.w_ras["L"]),
-        )
-        self._s_max = min(
-            max(point[0] for point in self.w_ras["H"]),
-            max(point[0] for point in self.w_ras["L"]),
-        )
-        if self._s_min >= self._s_max:
-            raise ValueError("Z_u and Z_l must overlap over a non-zero s interval.")
-        
+        # Confirm that the upper and lower reach-avoid boundaries overlap over the entire s interval.
+        H_min = min(point[0] for point in self.w_ras["H"])
+        L_min = min(point[0] for point in self.w_ras["L"])
+        H_max = max(point[0] for point in self.w_ras["H"])
+        L_max = max(point[0] for point in self.w_ras["L"])
+        if H_min != L_min or H_max != L_max:
+            if self._debug:
+                print(f"min(point[0] for point in self.w_ras['H']) = {H_min}")
+                print(f"min(point[0] for point in self.w_ras['L']) = {L_min}")
+                print(f"max(point[0] for point in self.w_ras['H']) = {H_max}")
+                print(f"max(point[0] for point in self.w_ras['L']) = {L_max}")
+            raise ValueError("Z_u and Z_l must overlap over the entire s interval.")
+        self._s_min = max(H_min, L_min)
+        self._s_max = min(H_max, L_max)
         
         if self._debug:
-            print(f"min(point[0] for point in self.w_ras['H']) = {min(point[0] for point in self.w_ras['H'])}")
-            print(f"min(point[0] for point in self.w_ras['L']) = {min(point[0] for point in self.w_ras['L'])}")
-            print(f"max(point[0] for point in self.w_ras['H']) = {max(point[0] for point in self.w_ras['H'])}")
-            print(f"max(point[0] for point in self.w_ras['L']) = {max(point[0] for point in self.w_ras['L'])}")
-            
             print(f"ReachAvoidAccelerationBoundaries initialized with s_min={self._s_min}, s_max={self._s_max}")
             print(f"ReachAvoidSet.ras type : {type(reach_avoid_set.ras)}")
             print(f"ReachAvoidSet.ras Z_u/Z_l type : {type(reach_avoid_set.ras['Z_u'])}/{type(reach_avoid_set.ras['Z_l'])}")
             print(f"ReachAvoidSet.ras Z_u[0]/Z_l[0] type : = {type(reach_avoid_set.ras['Z_u'][0])}/{type(reach_avoid_set.ras['Z_l'][0])}")
             print(f"ReachAvoidSet.ras Z_u[0][0]/Z_l[0][0] type : = {type(reach_avoid_set.ras['Z_u'][0][0])}/{type(reach_avoid_set.ras['Z_l'][0][0])}")
-            print(f"ReachAvoidSet.ras Z_u[0] : = {reach_avoid_set.ras['Z_u'][0]}")
         
         # TODO: Work out saftey margin. L and H should be lipschitz continuous so we should be able to get a lipschitz constant.
         # Verify that L and H are Lipschitz continuous on each partition interval.
         H_continuous, H_lip_const = HelperFunctions.is_lipschitz_continuous(self.w_ras["H"])
         L_continuous, L_lip_const = HelperFunctions.is_lipschitz_continuous(self.w_ras["L"])
+        # if not H_continuous or not L_continuous:
+        #     raise ValueError("Reach-avoid boundaries must be Lipschitz continuous.")
+        # if self._debug:
+        #     print(f"ReachAvoidAccelerationBoundaries H Lipschitz constant: {H_lip_const}")
+        #     print(f"ReachAvoidAccelerationBoundaries L Lipschitz constant: {L_lip_const}")
+            
         # Create polynomial approximations of the upper and lower reach-avoid boundaries in terms of w.
         self._H, self._H_coeffs = self._simulator.create_boundary_function(
             self.w_ras["H"],
@@ -91,18 +93,24 @@ class ReachAvoidAccelerationBoundaries:
             is_upper=False,
             lipschitz_const=0,
         )
+        if self._debug:
+            print(f"ReachAvoidAccelerationBoundaries H_coeffs: {self._H_coeffs}")
+            print(f"ReachAvoidAccelerationBoundaries L_coeffs: {self._L_coeffs}")
+            
         # Compute the derivative of H(s) for geometric conditions.
         self._dH_coeffs: NDArray[np.float64] = np.polyder(self._H_coeffs)
         self._H_prime: Callable[[float], float] = lambda s: float(np.polyval(self._dH_coeffs, s))
         # Compute the derivative of L(s) for geometric conditions.
         self._dL_coeffs: NDArray[np.float64] = np.polyder(self._L_coeffs)
         self._L_prime: Callable[[float], float] = lambda s: float(np.polyval(self._dL_coeffs, s))
+        if self._debug:
+            print(f"ReachAvoidAccelerationBoundaries H'(s) coefficients: {self._dH_coeffs}")
+            print(f"ReachAvoidAccelerationBoundaries L'(s) coefficients: {self._dL_coeffs}")
         
         # Define the geometric conditions for the upper and lower half-lines.
-        self._G_h: Callable[[float], tuple[float, float]] = lambda s: (-np.inf, self._H_prime(s) / 2)
-        self._G_l: Callable[[float], tuple[float, float]] = lambda s: (self._L_prime(s) / 2, np.inf)
+        self._G_h: Callable[[float], tuple[float, float]] = lambda s: (-np.inf, self._H_prime(self._validate_s(s)) / 2)
+        self._G_l: Callable[[float], tuple[float, float]] = lambda s: (self._L_prime(self._validate_s(s)) / 2, np.inf)
             
-
     @staticmethod
     def _to_w(points: list[tuple[float, float]]) -> list[tuple[float, float]]:
         """
@@ -151,10 +159,10 @@ class ReachAvoidAccelerationBoundaries:
         """
         s = float(s)
         # TODO: Do I need this? Why is it breaking when implementing a controller?
-        # if not np.isfinite(s) or s < self._s_min or s > self._s_max:
-        #     raise ValueError(
-        #         f"s must be finite and within [{self._s_min}, {self._s_max}]."
-        #     )
+        if not np.isfinite(s) or s < self._s_min or s > self._s_max:
+            raise ValueError(
+                f"s must be finite and within [{self._s_min}, {self._s_max}]."
+            )
         return s
     
     def H(self, s: float) -> float:
@@ -178,9 +186,7 @@ class ReachAvoidAccelerationBoundaries:
             Returns:
                 tuple[float, float]: The upper half-line geometric condition (-infinity, H'(s)/2] at s.
             """
-            s = self._validate_s(s)
-            
-            return -np.inf, self._H_prime(s) / 2
+            return self._G_h(s)
         
     def G_l(self, s: float) -> tuple[float, float]:
         """
@@ -195,9 +201,7 @@ class ReachAvoidAccelerationBoundaries:
         Returns:
             tuple[float, float]: The lower half-line geometric condition [L'(s)/2), infinity) at s.
         """
-        s = self._validate_s(s)
-        
-        return self._L_prime(s) / 2, np.inf
+        return self._G_l(s)
 
     def A(self, s: float, w: float, q_s: Callable[[float], NDArray[np.float64]], angle_unit: Literal["degrees", "radians"], path_type: Literal["linear", "quadratic"]) -> tuple[float, float] | None:
         """
@@ -230,13 +234,13 @@ class ReachAvoidAccelerationBoundaries:
         # Return the torque-feasible min and max acceleration at s as a tuple of floats.
         return float(min_u), float(max_u)
     
-    def J_l(self, s: float, q_s: Callable, angle_unit: Literal["degrees", "radians"], path_type: Literal["linear", "quadratic"]) -> tuple[float, float] | None:
+    def J_l(self, s: float, q_s: Callable[[float], NDArray[np.float64]], angle_unit: Literal["degrees", "radians"], path_type: Literal["linear", "quadratic"]) -> tuple[float, float] | None:
         """
         Find the lower compatibility interval - A(s, L(s)) intersected with G_l(s)
         
         Args:
             s (float): The path position.
-            q_s (Callable): The path function.
+            q_s (Callable[[float], NDArray[np.float64]]): Path function that maps a scalar s in [0, 1] to a point in the configuration space. The function should return a numpy array of shape (N_joints, ) representing the configuration at s.
             angle_unit (Literal["degrees", "radians"]): The unit of angles for the path function.
             path_type (Literal["linear", "quadratic"]): The type of path.
         
@@ -247,12 +251,16 @@ class ReachAvoidAccelerationBoundaries:
             tuple[float, float] | None: The lower compatibility interval (l_l, r_l) at s, or None if no feasible acceleration exists.
         """
         s = self._validate_s(s)
-        # If L(s) < 0, then the lower reach-avoid boundary is below the path, and no feasible acceleration exists.
-        # If H(s) <= L(s), then the reach-avoid set is empty at this s, and no feasible acceleration exists.
-        if self.L(s) < 0 or self.H(s) <= self.L(s):
+        L_s = self.L(s)
+        # Polynomial fitting can leave a tiny negative residual at a zero-speed boundary.
+        if -self._tol <= L_s < 0:
+            L_s = 0.0
+            
+        # If the L(s) < 0 or H(s) <= L(s), the set is empty at s.
+        if L_s < 0 or self.H(s) <= L_s:
             return None
         
-        return HelperFunctions.findIntervalIntersection(self.A(s, self.L(s), q_s, angle_unit, path_type), self.G_l(s))
+        return HelperFunctions.findIntervalIntersection(self.A(s, L_s, q_s, angle_unit, path_type), self.G_l(s))
 
     def J_h(self, s: float, q_s: Callable, angle_unit: Literal["degrees", "radians"], path_type: Literal["linear", "quadratic"]) -> tuple[float, float] | None:
         """
@@ -270,14 +278,19 @@ class ReachAvoidAccelerationBoundaries:
             tuple[float, float] | None: The upper compatibility interval (l_h, r_h) at s, or None if no feasible acceleration exists.
         """
         s = self._validate_s(s)
+        H_s = self.H(s)
+        
+        # Polynomial fitting can leave a tiny negative residual at a zero-speed boundary.
+        if -self._tol <= H_s < 0:
+            H_s = 0.0
         # If H(s) < 0, then no feasible acceleration exists.
         # If H(s) <= L(s), then the reach-avoid set is empty at this s, and no feasible acceleration exists.
-        if self.H(s) < 0 or self.H(s) <= self.L(s):
+        if H_s < 0 or H_s <= self.L(s):
             return None
         
-        return HelperFunctions.findIntervalIntersection(self.A(s, self.H(s), q_s, angle_unit, path_type), self.G_h(s))
+        return HelperFunctions.findIntervalIntersection(self.A(s, H_s, q_s, angle_unit, path_type), self.G_h(s))
 
-    def K(self, s: float, w: float, q_s: Callable[[float], NDArray[np.float64]], angle_unit: Literal["degrees", "radians"], path_type: Literal["linear", "quadratic"]) -> tuple[float, float] | None:
+    def K(self, s: float, w: float, q_s: Callable[[float], NDArray[np.float64]], angle_unit: Literal["degrees", "radians"], path_type: Literal["linear", "quadratic"]) -> tuple[float, float]:
         """
         Find the admissible controller values (i.e u) throughout the compatibility intervals for a given path, that keeps it within the nominal reach-avoid set.
 
@@ -290,9 +303,10 @@ class ReachAvoidAccelerationBoundaries:
 
         Raises:
             ValueError: If s is not finite or outside the range of [s_min, s_max], or if w is not finite or outside the range of [L(s), H(s)].
+            ValueError: If no feasible controller exists at (s, w) due to empty compatibility intervals.
 
         Returns:
-            tuple[float, float] | None: The admissible controller values (lower, upper) at (s, w), or None if no feasible controller exists.
+            tuple[float, float]: The admissible controller values (lower, upper) at (s, w).
         """
         s = self._validate_s(s)
         if s >= 1:
@@ -312,9 +326,7 @@ class ReachAvoidAccelerationBoundaries:
         j_l = self.J_l(s, q_s, angle_unit,  path_type)
         j_h = self.J_h(s, q_s, angle_unit, path_type)
         if j_l is None or j_h is None:
-            print(f"Warning: No feasible controller at (s={s}, w={w}).")
-            print(f"J_l(s) = {j_l}, J_h(s) = {j_h}")
-            return None
+            raise ValueError(f"Warning: No feasible controller at (s={s}, w={w}). \n J_l(s) = {j_l}, J_h(s) = {j_h}")
         l_l, r_l = j_l
         l_h, r_h = j_h
 
@@ -324,12 +336,12 @@ class ReachAvoidAccelerationBoundaries:
             (1 - theta) * r_l + theta * r_h,
         )
 
-    def plot(self, q_s: Callable, angle_unit: Literal["degrees", "radians"], path_type: Literal["linear", "quadratic"], show: bool = True) -> tuple[plt.Figure, tuple[plt.Axes, plt.Axes]]:
+    def plot(self, q_s: Callable[[float], NDArray[np.float64]], angle_unit: Literal["degrees", "radians"], path_type: Literal["linear", "quadratic"], show: bool = True) -> tuple[plt.Figure, tuple[plt.Axes, plt.Axes]]:
         """
         Plot reach-avoid boundaries in (s, w) and acceleration intervals.
         
         Args:
-            q_s (Callable): The path function.
+            q_s (Callable[[float], NDArray[np.float64]]): Path function that maps a scalar s in [0, 1] to a point in the configuration space. The function should return a numpy array of shape (N_joints, ) representing the configuration at s.
             angle_unit (Literal["degrees", "radians"]): The unit of angles for the path function.
             path_type (Literal["linear", "quadratic"]): The type of path.
             show (bool): If True, display the plot. If False, return the figure and axes objects for further customization.
@@ -414,34 +426,34 @@ class ReachAvoidAccelerationBoundaries:
             u_max = float(np.max(finite_accelerations) + padding)
             
             # Shade the areas corresponding to the half-lines
-            ax_accel.plot(s_values, G_h, color="tab:orange", linestyle="--")
-            ax_accel.fill_between(
-                s_values, u_min, G_h, color="tab:orange", alpha=0.08,
-                label="$G_h(s)$",
-            )
-            ax_accel.plot(s_values, G_l, color="tab:blue", linestyle="--")
-            ax_accel.fill_between(
-                s_values, G_l, u_max, color="tab:blue", alpha=0.08,
-                label="$G_l(s)$",
-            )
+            # ax_accel.plot(s_values, G_h, color="tab:orange", linestyle="--")
+            # ax_accel.fill_between(
+            #     s_values, u_min, G_h, color="tab:orange", alpha=0.08,
+            #     label="$G_h(s)$",
+            # )
+            # ax_accel.plot(s_values, G_l, color="tab:blue", linestyle="--")
+            # ax_accel.fill_between(
+            #     s_values, G_l, u_max, color="tab:blue", alpha=0.08,
+            #     label="$G_l(s)$",
+            # )
             # Shade the areas corresponding to the torque-feasible acceleration intervals
-            ax_accel.fill_between(
-                s_values, a_l_low, a_l_high, color="tab:purple", alpha=0.12,
-                label="$A(s,L(s))$",
-            )
-            ax_accel.fill_between(
-                s_values, a_h_low, a_h_high, color="tab:brown", alpha=0.12,
-                label="$A(s,H(s))$",
-            )
+            # ax_accel.fill_between(
+            #     s_values, a_l_low, a_l_high, color="tab:purple", alpha=0.12,
+            #     label="$A(s,L(s))$",
+            # )
+            # ax_accel.fill_between(
+            #     s_values, a_h_low, a_h_high, color="tab:brown", alpha=0.12,
+            #     label="$A(s,H(s))$",
+            # )
             # Shade the areas corresponding to the compatibility intervals
-            # ax_accel.fill_between(
-            #     s_values, j_l_low, j_l_high, color="tab:green", alpha=0.18,
-            #     label="$J_l(s)$",
-            # )
-            # ax_accel.fill_between(
-            #     s_values, j_h_low, j_h_high, color="tab:red", alpha=0.18,
-            #     label="$J_h(s)$",
-            # )
+            ax_accel.fill_between(
+                s_values, j_l_low, j_l_high, color="tab:green", alpha=0.18,
+                label="$J_l(s)$",
+            )
+            ax_accel.fill_between(
+                s_values, j_h_low, j_h_high, color="tab:red", alpha=0.18,
+                label="$J_h(s)$",
+            )
             # The overlap is a diagnostic: K interpolates between J_l and J_h,
             # so a shared acceleration at both boundaries is not required.
             # ax_accel.fill_between(
