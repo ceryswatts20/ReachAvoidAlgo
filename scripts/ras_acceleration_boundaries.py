@@ -16,10 +16,9 @@ if __name__ == "__main__":
     angle_unit = "radians"
     path_type = "linear"
 
-    reachAvoidSet = ReachAvoidSet(PARAMETERS_FILE, q_s_rad, angle_unit, path_type)
+    reachAvoidSet = ReachAvoidSet(PARAMETERS_FILE, q_s_rad, angle_unit, path_type, debug=True)
     X_T = [0.8, 0.05, 4]
     reachAvoidSet.compute(X_T)
-    
     # Convert the reach-avoid set to terms of velocity squared (w = v^2) for acceleration boundary calculations.
     acceleration_boundaries = ReachAvoidAccelerationBoundaries(reachAvoidSet, True)
     # Plot the reach-avoid set and acceleration boundaries.

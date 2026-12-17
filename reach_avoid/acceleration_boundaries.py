@@ -34,6 +34,7 @@ class ReachAvoidAccelerationBoundaries:
             reach_avoid_set.ras is None
             or "Z_u" not in reach_avoid_set.ras
             or "Z_l" not in reach_avoid_set.ras
+            or reach_avoid_set.interior_partition is None
         ):
             raise RuntimeError(
                 "ReachAvoidSet.compute() must be called before creating "
@@ -42,6 +43,8 @@ class ReachAvoidAccelerationBoundaries:
         self._tol: float = 1e-12
         self._debug: bool = debug
         self._simulator = reach_avoid_set.simulator
+        self._reach_calc = reach_avoid_set.reach_calc
+        self.interior_partition: dict[str, list[float]] = reach_avoid_set.interior_partition
         # lipschitz_const = float(reach_avoid_set.lipschitz_const)
         # if not np.isfinite(lipschitz_const) or lipschitz_const < 0:
         #     raise ValueError("ReachAvoidSet must provide a finite, non-negative Lipschitz constant.")
@@ -96,7 +99,38 @@ class ReachAvoidAccelerationBoundaries:
         if self._debug:
             print(f"ReachAvoidAccelerationBoundaries H_coeffs: {self._H_coeffs}")
             print(f"ReachAvoidAccelerationBoundaries L_coeffs: {self._L_coeffs}")
-            
+        
+        # TODO: Compute the derivate of H(s) and L(s) depending on whether it was formed as part of the VLC or an extreme trajectory. These transistions happen at the interior partition points. The partition alternates between boundary and extereme trajectory segments.
+        sigma_u = self.interior_partition["sigma_u"]
+        sigma_l = self.interior_partition["sigma_l"]
+        
+        if self._debug:
+            print(f"ReachAvoidAccelerationBoundaries interior partition sigma_u: {sigma_u}")
+            print(f"ReachAvoidAccelerationBoundaries interior partition sigma_l: {sigma_l}")
+        
+        for sigma in sigma_u:
+            # If H(s) at the interior partition point is on C_u(x1), then compute the derivative of C_u(x1)^2 from this partition point to the next.
+            if self._reach_calc.is_on_upper_boundary(
+                [sigma, float(np.sqrt(max(self.H(sigma), 0.0)))],
+                reach_avoid_set._C_u,
+            ):
+                print(f"ReachAvoidAccelerationBoundaries H(s) at s={sigma} is on C_u(x1). Computing derivative of C_u(x1)^2.")
+            # If H(s) at the interior partition point is not on C_u(x1), the it is an exterme trajectory segment and H'(s) is the controller value used to generate the extreme trajectory segment.
+            else:
+                print(f"ReachAvoidAccelerationBoundaries H(s) at s={sigma} is an extreme trajectory segment. H'(s) is the controller value used to generate the extreme trajectory segment.")
+                print("H'(s) = 0 for this extreme trajectory segment.")
+        for sigma in sigma_l:
+            # If L(s) at the interior partition point is on C_l(x1), then compute the derivative of C_l(x1)^2 from this partition point to the next.
+            if self._reach_calc.is_on_lower_boundary(
+                [sigma, float(np.sqrt(max(self.L(sigma), 0.0)))],
+                reach_avoid_set._C_l,
+            ):
+                print(f"ReachAvoidAccelerationBoundaries L(s) at s={sigma} is on C_l(x1). Computing derivative of C_l(x1)^2.")
+            # If L(s) at the interior partition point is not on C_l(x1), the it is an exterme trajectory segment and L'(s) is the controller value used to generate the extreme trajectory segment.
+            else:
+                print(f"ReachAvoidAccelerationBoundaries L(s) at s={sigma} is an extreme trajectory segment. L'(s) is the controller value used to generate the extreme trajectory segment.")
+                print("L'(s) = 1 for this extreme trajectory segment.")
+        
         # Compute the derivative of H(s) for geometric conditions.
         self._dH_coeffs: NDArray[np.float64] = np.polyder(self._H_coeffs)
         self._H_prime: Callable[[float], float] = lambda s: float(np.polyval(self._dH_coeffs, s))

@@ -188,7 +188,7 @@ class ReachabilityCalculator:
     Returns:
         A tuple containing three lists: (I_in, I_out, I).
     """
-    def generate_partition_I(self, roots: list, boundary: Callable, tolerance=1e-6) -> tuple[list, list, list]:
+    def generate_partition_I(self, roots: list[float], boundary: Callable[[float], float], tolerance=1e-6) -> tuple[list[float], list[float], list[float]]:
         # Initialise lists for intervals
         I_in, I_out, I = [], [], []
         
@@ -439,52 +439,46 @@ class ReachabilityCalculator:
 
         return trajectory
         
-    
-    """
-        TODO: Write method description
-        
-        Args:
-            V (Callable): The boundary function (C_u or C_l).
-            boundary (str): "upper" for C_u or "lower" for C_l.
-            partition (tuple[list]): A tuple containing the interval sets (I_in, I_out, I).
-            x_end (float): The end of the interval.
-            x_start (float): The start of the interval.
-            u (int): Control input, 0 for max decceleration L, 1 for max acceleration U.
-            e (float): Small value to perturb y when in I_out intervals.
-            debug (bool): If True, print debug information during the computation.
+    def extend(self, V: Callable[[float], float], boundary: Literal["upper", "lower"], partition: tuple[list, list, list], x_end: tuple[float, float], x_start: tuple[float, float], u: int, e=25e-2, debug: bool = False) -> tuple[set[tuple[float, float]], list[float]]:
+        """
+            TODO: Write method description
             
-        Returns:
-            set: 
-    """
-    def extend(self, V: Callable, boundary: str, partition: tuple[list], x_end: float, x_start: float, u: int, e=25e-2, debug=False) -> set:
-        # Line 1: Inputs not defined in the method signature
+            Args:
+                V (Callable[[float], float]): The boundary function (C_u or C_l).
+                boundary (Literal["upper", "lower"]): Specifies which boundary is being extended.
+                partition (tuple[list, list, list]): A tuple containing the interval sets (I_in, I_out, I).
+                x_end (tuple[float, float]): The end state to be extended to.
+                x_start (tuple[float, float]): The start state to be extended from.
+                u (int): Control input, 0 for max decceleration L, 1 for max acceleration U.
+                e (float): Small value to perturb y when in I_out intervals.
+                debug (bool): If True, print debug information during the computation.
+                
+            Returns:
+                Z (set[tuple[float, float]]): The feasible set of points that are reachable from x_start to x_end at extreme trajectories.
+                sigma (list[float]): The list of x1 values corresponding to interior partition points of the boundary set Z.
+            """
+        # Line : Inputs not defined in the method signature
         I_in, I_out, I = partition
         if debug:
             print(f"Intervals in partition I: {I}")
         delta = (-1)**(u+1) * e
+        sigma: list[float] = []
         
-        # Line 3: Initialise Z and y
-        # Initialise y
-        y = x_start
+        # Line 3: Initialise Z, y, I_start, I_end
         # Initialise output set
-        Z = set()
-        # Variable to track if y updates to prevent infinite loops
-        prev_y = None
-        # Loop counter
-        loop_counter = 0
-        
+        Z: set[tuple[float, float]] = set()
+        # Initialise y
+        y: tuple[float, float] = x_start
         # Find intervals x_start and x_end are in
         I_start = I_end = i = 0
         for interval in I:
-            print(f"interval: {interval}")
+            if debug: print(f"interval: {interval}")
             # If x_start is in interval save interval position in I
             if x_start[0] >= interval[1] and x_start[0] <= interval[0]:
                 I_start = i
-                
             # If x_end is in interval, save interval position in I
             if x_end[0] >= interval[1] and x_end[0] <= interval[0]:
                 I_end = i
-            
             # Increment i
             i = i + 1
         
@@ -501,26 +495,26 @@ class ReachabilityCalculator:
             print(f"1: Delta: {delta:.6f}")
             print(f"3: y: {y[0]:.6f}, {y[1]:.6f}")
         
-        # Line 4:
-        # Loop though each interval from x_start and x_end inclusive
+        # Variable to track if y updates to prevent infinite loops
+        prev_y = None
+        # Loop counter
+        loop_counter = 0
+        # Tolerance for floating point comparisons
+        tol = 1e-3
+        # Line 4: Loop though each interval between x_start and x_end inclusive
         for interval in I[I_start:I_end+1]:
-            if debug:
-                print(f"4: Interval: {interval[0]:.6f}, {interval[1]:.6f}")
-            # While y is still in the interval i.e y's x1 is less than the interval's x_end and less than the interval's x_start
-            # TODO: Why is there + 1e-5? 
-            while y[0] <= interval[0] + 1e-3 and y[0] > interval[1] + 1e-3:
-                # Line 5: If interval is in I_in
+            if debug: print(f"4: Interval: {interval[0]:.6f}, {interval[1]:.6f}")
+            # Line 5: While y is still in the interval i.e y's x1 is less than the interval's x_end and less than the interval's x_start
+            while y[0] <= interval[0] + tol and y[0] > interval[1] + tol:
+                # Line 6: If interval is in I_in
                 if interval in I_in:
-                    if debug:
-                        print("5: In I_in")
-                    # Line 6: If y is on the boundary
+                    if debug: print("6: In I_in")
+                    # Line 7: If y is on the boundary
                     if (boundary == "upper" and self.is_on_upper_boundary(y, V)) or (boundary == "lower" and self.is_on_lower_boundary(y, V)):
                         if debug:
-                            if self.is_on_upper_boundary(y, V):
-                                print("6: y on upper boundary")
-                            else:
-                                print("6: y on lower boundary")
-                                
+                            print("7: y on upper boundary") if self.is_on_upper_boundary(y, V) else print("7: y on lower boundary")
+                        # Line 8: Save
+                        sigma.append(y[0])
                         # Extract the part of boundary within the interval starting from y.
                         V_slice = HelperFunctions.slice(V, [y[0], interval[1]])
                         if V_slice.size == 0:
@@ -529,33 +523,27 @@ class ReachabilityCalculator:
                         V_slice = set(tuple(row) for row in V_slice)
                         if debug:
                             print(f"V_slice extracted with {len(V_slice)} pts")
-                        
-                        if debug:
-                            print("7: Z union with V_slice attempted")
-                        # Line 7: Z = Z and the slice of V over the interval
+                            print("9: Z union with V_slice attempted")
+                        # Line 9: Z = Z and the slice of V over the interval
                         Z = Z.union(V_slice)
-                        if debug:
-                            print(f"7: Z union with V_slice completed with {len(Z)} pts")
-                    # Line 8: y is not on with boundary
+                        if debug: print(f"9: Z union with V_slice completed with {len(Z)} pts")
+                    # Line 10: y is not on with boundary
                     else:
-                        if debug:
-                            print("y not on boundary")
+                        if debug: print("y not on boundary")
                         # Integrate backwards in time from y with control u until crossing a boundary (Cu/Cl) or reaching the interval end
                         T_b = self.integrate(y, u, events=interval[1], direction='backward')
                         
                         # If no trajectory points found, raise error
                         if len(T_b) == 0:
                             raise ValueError("No trajectory points found.")
-                        if debug:
-                            print(f"8: Trajectory integrated with {len(T_b)} pts")
+                        if debug: print(f"Trajectory integrated with {len(T_b)} pts")
                         
-                        # Line 9: Extract the part of trajectory within the interval
+                        # Line 11: Extract the part of trajectory within the interval
                         T_I = HelperFunctions.slice(T_b, interval)
-                        if debug:
-                            print(f"9: T_I extracted with {len(T_I)} pts")
+                        if debug: print(f"11: T_I extracted with {len(T_I)} pts")
                         # If no trajectory points found in the interval, raise error
                         if len(T_I) == 0:
-                            raise ValueError(f"9: No trajectory points found in the interval [{interval[0]}, {interval[1]}].")
+                            raise ValueError(f"11: No trajectory points found in the interval [{interval[0]}, {interval[1]}].")
                             
                         # Initialise array to hold intersection points
                         intersection_pts = np.array([])
@@ -570,104 +558,88 @@ class ReachabilityCalculator:
                                 # Save intersection point
                                 intersection_pts = np.vstack((intersection_pts, state))
                             
-                        # Line 10: If T_I intersets with the boundary V
+                        # Line 12: If T_I intersets with the boundary V
                         if intersection_pts.size != 0:
-                            if debug:
-                                print("10: T_I intersects with V")
-                            # Line 11: Find the left most intersection point
+                            if debug: print("12: T_I intersects with V")
+                            # Line 13: Find the left most intersection point
                             x_int = T_I[np.argmin(T_I[:, 0])]
-                            if debug:
-                                print(f"11: Left most intersection point x_int: {x_int}")
-                                
-                            # Line 12: Extract the trajectory from the intersection point to the end of the trajectory. End of trajectory = end of interval (Line 9)
+                            if debug: print(f"12: Left most intersection point x_int: {x_int}")
+                            # Line 14: Save the intersection point's x1 value to sigma
+                            sigma.append(x_int[0])
+                            # Line 15: Extract the trajectory from the intersection point to the end of the trajectory. End of trajectory = end of interval (Line 11)
                             T_int = HelperFunctions.slice(T_I, [interval[0], x_int[0]])
                             # Convert from np.array to set
                             T_int = set(tuple(row) for row in T_int)
-                            if debug:
-                                print(f"12: T_int extracted with {len(T_int)} pts")
+                            if debug: print(f"15: T_int extracted with {len(T_int)} pts")
                             # If no trajectory points found in T_int, raise error
                             if len(T_int) == 0:
                                 raise ValueError(f"No trajectory points found in T_int i.e no trajectory points were found between the intersection point {x_int[0]:.6f} and the end of the interval {interval[0]:.6f}.")
                             
-                            # Line 13: Extract the boundary within interval, up to the intersection point
+                            # Line 16: Extract the boundary within interval, up to the intersection point
                             V_int = HelperFunctions.slice(V, [x_int[0], interval[1]])
                             # Convert from np.array to set
                             V_int = set(tuple(row) for row in V_int)
-                            
                             # If no boundary points found in V_int, raise error
                             if len(V_int) == 0:
                                 raise ValueError(f"No boundary points found in V_int i.e no boundary points were found between the intersection point {x_int[0]:.6f} and the start of the interval {interval[1]:.6f}.")
-                            if debug:
-                                print(f"13: V_int extracted with {len(V_int)} pts")
-                            
-                            # Line 14: Z = Z and T_int and V_int
-                            if debug:
-                                print("14: Z union with T_int and V_int attempted")
+                            if debug: 
+                                print(f"16: V_int extracted with {len(V_int)} pts")
+                                print("17: Z union with T_int and V_int attempted")
+                            # Line 17: Z = Z and T_int and V_int
                             Z = Z.union(T_int).union(V_int)
-                            if debug:
-                                print(f"14: Z union completed with {len(Z)} pts")
-                        # Line 15: If T_I does not intersect with the boundary V
+                            if debug: print(f"17: Z union completed with {len(Z)} pts")
+                        # Line 18: If T_I does not intersect with the boundary V
                         else:
                             if debug:
-                                print("15: T_I didn't intersect with V")
-                                print("16:Z union with T_I attempted")
-                            # Line 16: Z = Z and T_I
+                                print("12: T_I didn't intersect with V")
+                                print("19: Z union with T_I attempted")
+                            # Line 19: Z = Z and T_I
                             Z = Z.union(T_I)  
-                            if debug:
-                                print(f"16: Z union completed with {len(Z)} pts")
-                # Line 17: If interval is in I_out
+                            if debug: print(f"19: Z union completed with {len(Z)} pts")
+                # Line 20: If interval is in I_out
                 elif interval in I_out:
-                    if debug:
-                        print("17: In I_out")
-                    # Line 18: If y is on the upper or lower boundary
+                    if debug: print("20: In I_out")
+                    # Line 21: 
+                    sigma.append(y[0])
+                    # Line 22: If y is on the upper or lower boundary
                     if (boundary == "upper" and self.is_on_upper_boundary(y, V)) or (boundary == "lower" and self.is_on_lower_boundary(y, V)):
                         if debug:
-                            if self.is_on_upper_boundary(y, V):
-                                print("18: y on upper boundary")
-                            else:
-                                print("18: y on lower boundary")
-                        
-                        # Line 19: y = (y1, y2 + delta)
+                            print("22: y on upper boundary") if self.is_on_upper_boundary(y, V) else print("22: y on lower boundary")
+                        # Line 23: y = (y1, y2 + delta)
                         y = np.array([y[0], y[1] + delta])
+                        if debug: print(f"23: y updated to: {y[0]:.6f}, {y[1]:.6f}")
                         
-                        if debug:
-                            print(f"19: y updated to: {y[0]:.6f}, {y[1]:.6f}")
-                    
                     # Integrate backwards in time from y with control u
                     # until crossing a boundary (Cu/Cl) or reaching the interval end
                     T_b = self.integrate(y, u, events=interval[1], direction='backward')
-                    
                     # If no trajectory points found, raise error
                     if len(T_b) == 0:
                         raise ValueError("No trajectory points found.")
                     if debug:
-                        print(f"20: Trajectory integrated with {len(T_b)} pts")
+                        print(f"24: Trajectory integrated with {len(T_b)} pts")
                         minT_b = min(T_b, key=lambda point: point[0])
                         print(f"Left most point of trajectory T_b: {minT_b[0]:.6f}, {minT_b[1]:.6f}")
                     
-                    # Line 20: Extract the part of trajectory within the interval
-                    T_b_slice = HelperFunctions.slice(T_b, interval)
+                    # Line 24: Extract the part of trajectory within the interval
+                    T_I = HelperFunctions.slice(T_b, interval)
                     # If no trajectory points found in the interval, raise error
-                    if len(T_b_slice) == 0:
-                        raise ValueError(f"20: No trajectory points found in the interval [{interval[0]}, {interval[1]}].")
+                    if len(T_I) == 0:
+                        raise ValueError(f"24: No trajectory points found in the interval [{interval[0]}, {interval[1]}].")
                     # Convert from array to set
-                    T_b_slice = set(tuple(row) for row in T_b_slice)
+                    T_I = set(tuple(row) for row in T_I)
                     if debug:
-                        print(f"20: T_b_slice extracted with {len(T_b_slice)} pts")
-                        minT_b_slice = min(T_b_slice, key=lambda point: point[0])
-                        print(f"Left most point of trajectory T_b_slice: {minT_b_slice[0]:.6f}, {minT_b_slice[1]:.6f}")
+                        print(f"24: T_I extracted with {len(T_I)} pts")
+                        minT_b_slice = min(T_I, key=lambda point: point[0])
+                        print(f"Left most point of trajectory T_I: {minT_b_slice[0]:.6f}, {minT_b_slice[1]:.6f}")
                     
-                    # Line 21: Z = Z and T_b_slice
+                    # Line 25: Z = Z and T_I
+                    if debug: print("25: Z union with T_I attempted")
+                    Z = Z.union(T_I)
                     if debug:
-                        print("21: Z union with T_b_slice attempted")
-                    Z = Z.union(T_b_slice)
-                    if debug:
-                        print(f"21: Z union completed with {len(Z)} pts")
+                        print(f"25: Z union completed with {len(Z)} pts")
                         minZ = min(Z, key=lambda point: point[0])
                         print(f"Left most point of Z: {minZ[0]:.6f}, {minZ[1]:.6f}")
-                    
-                # Line 23:
-                # Update y to the left most point of Z
+                # Line 26: Update y to the left most point of Z
                 y = min(Z, key=lambda point: point[0])
                 
                 # If y is the same as the previous y, update counter, else reset counter
@@ -681,12 +653,10 @@ class ReachabilityCalculator:
                     if debug:
                         print("y has not updated for 2 iterations, breaking to prevent infinite loop.")
                         return Z
-                    
                     raise RuntimeError("y has not updated for 2 iterations, breaking to prevent infinite loop.")
                 
-                if debug:
-                    print(f"23: Updated y to the left most point of Z: y: {y[0]:.6f}, {y[1]:.6f}")
-        if debug:
-            print("24: Return Z")
-        # Line 24
-        return Z
+                if debug: print(f"Updated y to the left most point of Z: y: {y[0]:.6f}, {y[1]:.6f}")
+        
+        if debug: print("Return Z and sigma")
+        # Line 28: Return Z and sigma
+        return Z, sigma

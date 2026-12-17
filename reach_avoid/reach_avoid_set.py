@@ -48,6 +48,7 @@ class ReachAvoidSet:
         self._x_d: tuple[float, float] = (0.0, 0.0)
         self._x_a: tuple[float, float] = (0.0, 0.0)
         self.ras: dict[str, list[tuple[float, float]]] | None = None
+        self.interior_partition: dict[str, list[float], list[float]] | None = None
         self._C_u_coeffs = None
         self._C_l_coeffs = None
         self.path_type: Literal["linear", "quadratic"] = path_type
@@ -151,7 +152,7 @@ class ReachAvoidSet:
         if self._debug:
             print(f"Lipschitz constant: {self.lipschitz_const:.4f}")
 
-    def compute(self, X_T: list, boundaries: list[Callable] | None = None) -> dict[str, list[tuple[float, float]]]:
+    def compute(self, X_T: list, boundaries: list[Callable[[float], float]] | None = None) -> dict[str, list[tuple[float, float]]]:
         """
         Computes the reach-avoid set for a given target set i.e R(X_T).
 
@@ -179,27 +180,34 @@ class ReachAvoidSet:
             I_lower = reach_calc.generate_partition_I(lower_roots, C_l)
             I_upper = reach_calc.generate_partition_I(upper_roots, C_u)
         
-        _, x2_min, x2_max = X_T
+        x1, x2_min, x2_max = X_T
         # Initial conditions - top of the target set
-        x0_u = np.array([X_T[0], x2_max])
+        x0_u = np.array([x1, x2_max])
         # Initial conditions - bottom of the target set
-        x0_l = np.array([X_T[0], x2_min])
-
-        # Backward trajectories from top and bottom of target set. Array of (x1, x2) pairs.
+        x0_l = np.array([x1, x2_min])
+        # Define events for the ODE solver to stop integration when reaching the boundaries C_u and C_l
         events = [0, C_u, C_l]
+        # Initialise sets Z_u and Z_l
+        Z_u: set[tuple[float, float]] = set()
+        Z_l: set[tuple[float, float]] = set()
+        
+        # Line 3: TODO
+        sigma_u: list[float] = [x1]
+        sigma_l: list[float] = [x1]
+        
+        # Line 4: Backward trajectories from top of target set. Array of (x1, x2) pairs.
         T_star_u_arr = self.reach_calc.integrate(x0_u, u=0, events=events, direction="backward")
-        T_star_l_arr = self.reach_calc.integrate(x0_l, u=1, events=events, direction="backward")
-        # Store the backward trajectories for later use in plotting
-        self._T_star_u_arr = T_star_u_arr
-        self._T_star_l_arr = T_star_l_arr
-        # Convert trajectories to sets of tuples for easier set operations
-        T_star_u = set(map(tuple, T_star_u_arr))
-        T_star_l = set(map(tuple, T_star_l_arr))
-
-        # Find the leftmost points in the upper and lower trajectories to determine x_d and x_a
-        x_d = min(T_star_u, key=lambda point: point[0])
-        x_a = min(T_star_l, key=lambda point: point[0])
+        # Convert trajectory to a set of tuples of floats for easier set operations
+        T_star_u: set[tuple[float, float]] = set(map(tuple, T_star_u_arr))
+        # Line 5: Find the leftmost points in the upper trajectory to determine x_d
+        x_d: tuple[float, float] = min(T_star_u, key=lambda point: point[0])
         self._x_d = x_d
+        # Line 6: Backward trajectories from bottom of target set. Array of (x1, x2) pairs.
+        T_star_l_arr = self.reach_calc.integrate(x0_l, u=1, events=events, direction="backward")
+        # Convert trajectory to a set of tuples of floats for easier set operations
+        T_star_l: set[tuple[float, float]] = set(map(tuple, T_star_l_arr))
+        # Line 7: Find the leftmost points in the lower trajectory to determine x_a
+        x_a: tuple[float, float] = min(T_star_l, key=lambda point: point[0])
         self._x_a = x_a
         
         if self._debug:
@@ -207,6 +215,9 @@ class ReachAvoidSet:
             print(f"x_a: {tuple(map(float, x_a))} \t x_d: {tuple(map(float, x_d))}")
             print(f"upper_roots: {upper_roots} \t lower_roots: {lower_roots}")
             print(f"I_lower: {I_lower} \n I_upper: {I_upper}")
+        # Store the backward trajectories for later use in plotting
+        self._T_star_u_arr = T_star_u_arr
+        self._T_star_l_arr = T_star_l_arr
         
         if False:
             print(f"Target set X_T: {X_T}")
@@ -236,68 +247,88 @@ class ReachAvoidSet:
             plt.tight_layout()
             plt.show()
         
-        # Initialise sets Z_u and Z_l
-        Z_u = set()
-        Z_l = set()
         # Check which boundaries x_a and x_d are on to determine how to construct Z_u and Z_l
         on_lower_a = reach_calc.is_on_lower_boundary(x_a, C_l)
         on_lower_d = reach_calc.is_on_lower_boundary(x_d, C_l)
         on_upper_a = reach_calc.is_on_upper_boundary(x_a, C_u)
-        on_upper_d = reach_calc.is_on_upper_boundary(x_d, C_u)
-
-        # If x_a and x_d is on the lower boundary
+        on_upper_d = reach_calc.is_on_upper_boundary(x_d, C_u) 
+        
+        # TODO: Believe the x_d and x_a points should be the other way wround for both on upper boundary.
+        # Line 8: If x_a and x_d are both on the lower boundary
         if on_lower_a and on_lower_d:
-            if self._debug:
-                print("Both x_a and x_d are on the lower boundary.")
-            # Z_l = T_star_l and extended trajectory
-            Z_l = T_star_l.union(reach_calc.extend(C_l, "lower", I_lower, x_d, x_a, u=1, debug=self._debug))
+            if self._debug: print("Both x_a and x_d are on the lower boundary.")
+            # Line 9: Z_l = T_star_l and extended trajectory
+            Z_l, sigma_extend = T_star_l.union(reach_calc.extend(C_l, "lower", I_lower, x_d, x_a, u=1, debug=self._debug))
+            # Line 10: 
+            sigma_l.extend(sigma_extend)
+            # Line 11
             Z_u = T_star_u
-        # If x_a and x_d are on the upper boundary
+            # Line 12:
+            sigma_u.append(float(x_d[0]))
+        # Line 13: If x_a and x_d are both on the upper boundary
         elif on_upper_a and on_upper_d:
-            if self._debug:
-                print("Both x_a and x_d are on the upper boundary.")
-            # Z_u = T_star_u and extended trajectory
-            Z_u = T_star_u.union(reach_calc.extend(C_u, "upper", I_upper, x_d, x_a, u=0, debug=self._debug))
+            if self._debug: print("Both x_a and x_d are on the upper boundary.")
+            # Line 14: Z_u = T_star_u and extended trajectory
+            Z, sigma_extend = reach_calc.extend(C_u, "upper", I_upper, x_a, x_d, u=0, debug=self._debug)
+            Z_u = T_star_u.union(Z)
+            # Line 15:
+            sigma_u.extend(sigma_extend)
+            # Line 16
             Z_l = T_star_l
+            # Line 17: 
+            sigma_l.append(float(x_a[0]))
         else:
-            if self._debug:
-                print("x_a and x_d are on different boundaries.")
-            
-            # If x_a is on the lower boundary
+            if self._debug: print("x_a and x_d are on different boundaries.")
+            # Line 19: If x_a is on the lower boundary
             if on_lower_a:
-                if self._debug:
-                    print("x_a is on the lower boundary.")
-                # Z_l = T_star_l and extended trajectory
-                Z_l = T_star_l.union(reach_calc.extend(C_l, "lower", I_lower, [0, 0], x_a, u=1, debug=self._debug))
+                if self._debug: print("x_a is on the lower boundary.")
+                # Line 20: Z_l = T_star_l and extended trajectory
+                Z, sigma_extend = reach_calc.extend(C_l, "lower", I_lower, [0, 0], x_a, u=1, debug=self._debug)
+                Z_l = T_star_l.union(Z)
+                # Line 21:
+                sigma_l.extend(sigma_extend)
             else:
-                if self._debug:
-                    print("x_a is not on the lower boundary.")
+                if self._debug: print("x_a is not on the lower boundary.")
+                # Line 23
                 Z_l = T_star_l
+                # Line 24:
+                sigma_l.append(float(x_a[0]))
             
-            # If x_d is on the upper boundary
+            # Line 25: If x_d is on the upper boundary
             if on_upper_d:
-                if self._debug:
-                    print("x_d is on the upper boundary.")
-                # Z_u = T_star_u and extended trajectory
-                Z_u = T_star_u.union(reach_calc.extend(C_u, "upper", I_upper, [0, 0], x_d, u=0, debug=self._debug))
+                if self._debug: print("x_d is on the upper boundary.")
+                # Line 26: Z_u = T_star_u and extended trajectory
+                Z, sigma_extend = reach_calc.extend(C_u, "upper", I_upper, [0, 0], x_d, u=0, debug=self._debug)
+                Z_u = T_star_u.union(Z)
+                # Line 27:
+                sigma_u.extend(sigma_extend)
             else:
-                if self._debug:
-                    print("x_d is not on the upper boundary.")
+                if self._debug: print("x_d is not on the upper boundary.")
+                # Line 29
                 Z_u = T_star_u
+                # Line 30:
+                sigma_u.append(float(x_d[0]))
         
         # Convert Z_u and Z_l to sorted lists for easier plotting and analysis
         Z_u = sorted(map(tuple, Z_u))
         Z_l = sorted(map(tuple, Z_l))
-        # Store and return the most recently computed reach-avoid set.
+        if self._debug:
+            print(f"Z_u[0]: ({float(Z_u[0][0])}, {float(Z_u[0][1])}) \t Z_u[-1]: ({float(Z_u[-1][0])}, {float(Z_u[-1][1])})")
+            print(f"Z_l[0]: ({float(Z_l[0][0])}, {float(Z_l[0][1])}) \t Z_l[-1]: ({float(Z_l[-1][0])}, {float(Z_l[-1][1])})")
+            print(f"sigma_u: {sigma_u} \t sigma_l: {sigma_l}")
+            
+        # Store the reach-avoid set.
         self.ras = {
             'Z_u': Z_u,
             'Z_l': Z_l
         }
+        # Store the interior partition
+        self.interior_partition = {
+            'sigma_u': sigma_u, 
+            'sigma_l': sigma_l
+        }
         
-        if self._debug:
-            print(f"Z_u[0]: ({float(Z_u[0][0])}, {float(Z_u[0][1])}) \t Z_u[-1]: ({float(Z_u[-1][0])}, {float(Z_u[-1][1])})")
-            print(f"Z_l[0]: ({float(Z_l[0][0])}, {float(Z_l[0][1])}) \t Z_l[-1]: ({float(Z_l[-1][0])}, {float(Z_l[-1][1])})")
-            
+        # Line 22: Return the reach-avoid set as a dictionary with keys 'Z_u' and 'Z_l' for the upper and lower reach-avoid sets boundaries respectively. Stored as lists of tuples containing (x1, x2) pairs.
         return self.ras
         
     def getTargetSet(self, x1: float | int, boundaries: list[Callable]=None, tol=1e-2) -> list[float | int]:
@@ -330,15 +361,30 @@ class ReachAvoidSet:
         
         return [x1, min_x2, max_x2]
 
-    def plot(self, show_boundaries: bool, show_intervals: bool, show_trajectories: bool, X_T: list | None = None, ras : dict[str, tuple] | None = None, trajectory: np.ndarray | None = None, title: str = "Reach-Avoid Set $\\mathcal{R}(\\mathcal{X}_T)$", ax: plt.Axes | None = None):
+    def plot(self, 
+            show_boundaries: bool, 
+            show_intervals: bool, 
+            show_trajectories: bool,
+            show_interior_partition: bool = False,
+            X_T: list | None = None, 
+            ras : dict[str, tuple] | None = None, 
+            trajectory: np.ndarray | None = None, 
+            title: str = "Reach-Avoid Set $\\mathcal{R}(\\mathcal{X}_T)$", 
+            ax: plt.Axes | None = None,
+            ):
         """
         Plots the reach-avoid set and associated curves.
 
         Args:
-            show_targetset (bool): Whether to plot the target set.
-            show_reach_avoid (bool): Whether to plot the reach-avoid set.
             show_boundaries (bool): Whether to plot C_u and C_l.
             show_intervals (bool): Whether to shade S(x) sign intervals.
+            show_trajectories (bool): Whether to plot the backward trajectories from the target set.
+            show_interior_partition (bool): Whether to plot the interior partition sigma_u and sigma_l.
+            X_T (list, optional): Target set [x1_target, x2_min, x2_max]. If provided, it will be plotted.
+            ras (dict, optional): Reach-avoid set as returned by compute(). If provided, it will be plotted.
+            trajectory (np.ndarray, optional): A trajectory to plot on top of the reach-avoid set. Should be an array of shape (N, 2) where N is the number of points in the trajectory.
+            title (str): Title of the plot.
+            
 
         Raises:
             RuntimeError: If compute() has not been called yet.
@@ -369,7 +415,7 @@ class ReachAvoidSet:
             ax.plot(self._T_star_l_arr[:, 0], self._T_star_l_arr[:, 1], "y-", label="$T^*_l$")
             ax.plot(*self._x_d, "ks", label="$x_d$")
             ax.plot(*self._x_a, "k^", label="$x_a$")
-
+        
         # Plot shaded intervals of S(x) sign if requested
         if show_intervals:
             x1_star = self._x1_star
@@ -472,9 +518,20 @@ class ReachAvoidSet:
                 alpha=0.75,
                 label="$\\mathcal{R}(\\mathcal{X}_T)$",
             )
+            
+            if show_interior_partition and self.interior_partition is not None:
+                sigma_u, sigma_l = self.interior_partition["sigma_u"], self.interior_partition["sigma_l"]
+                ax.vlines(sigma_u, z_l(np.array(sigma_u)), z_u(np.array(sigma_u)), colors="blue", linestyles="dashed", label="$\\sigma_u$")
+                ax.vlines(sigma_l, z_l(np.array(sigma_l)), z_u(np.array(sigma_l)), colors="purple", linestyles="dashed", label="$\\sigma_l$")
+        else:
+            if self._debug:
+                print("Reach-avoid set not computed yet. Call compute() first.")
         
         if trajectory is not None:
-            ax.plot(trajectory[:, 0], trajectory[:, 1], label="Trajectory", color="blue")
+            if show_interior_partition and self.interior_partition is not None:
+                sigma_u, sigma_l = self.interior_partition
+                ax.vlines(sigma_u, self._C_l(np.array(sigma_u)), self._C_u(np.array(sigma_u)), colors="blue", linestyles="dashed", label="$\\sigma_u$")
+                ax.vlines(sigma_l, self._C_l(np.array(sigma_l)), self._C_u(np.array(sigma_l)), colors="purple", linestyles="dashed", label="$\\sigma_l$")
 
         # Set the legend and show the plot
         ax.legend()

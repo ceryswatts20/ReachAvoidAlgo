@@ -18,8 +18,8 @@ if __name__ == "__main__":
     
     X_T = [0.8, 0.05, 4]
     R_X_T = reachAvoidSet.compute(X_T)
-    reachAvoidSet.plot(True, True, True, X_T, R_X_T)
-
+    reachAvoidSet.plot(False, False, True, True, X_T, R_X_T)
+    
     qB_start = np.array([0, 108])
     qB_end = np.array([108, 0])
     qB_s = lambda s: qB_start + s * (qB_end - qB_start)

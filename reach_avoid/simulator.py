@@ -130,7 +130,7 @@ class Simulator:
             return lambda x1: fsolve(self._upper_bound_function, initial_x2_guess, args=(x1, q_s, angle_unit, path_type,),full_output=False, factor=0.1)[0]
     
     
-    def get_double_integrator_dynamics(self, t, x: np.ndarray, direction, u: int | float | Callable, q_s: Callable, angle_unit: Literal["degrees", "radians"], path_type: Literal["linear", "quadratic"]) -> np.ndarray:
+    def get_double_integrator_dynamics(self, t, x: np.ndarray, direction, u: int | float | Callable, q_s: Callable[[float], float], angle_unit: Literal["degrees", "radians"], path_type: Literal["linear", "quadratic"]) -> np.ndarray:
         # Matrix A (2x2)
         A = np.array([[0, 1],
                       [0, 0]])
