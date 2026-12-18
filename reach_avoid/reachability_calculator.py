@@ -186,11 +186,16 @@ class ReachabilityCalculator:
         tolerance (float): Small value to check the sign of S(x) just before the root.
         
     Returns:
-        A tuple containing three lists: (I_in, I_out, I).
+        tuple:
+            - I_in (list[tuple[float, float]]): Intervals where S(x) <= 0.
+            - I_out (list[tuple[float, float]]): Intervals where S(x) > 0.
+            - I (list[tuple[float, float]]): All intervals formed by the roots.
     """
-    def generate_partition_I(self, roots: list[float], boundary: Callable[[float], float], tolerance=1e-6) -> tuple[list[float], list[float], list[float]]:
+    def generate_partition_I(self, roots: list[float], boundary: Callable[[float], float], tolerance=1e-6) -> tuple[list[tuple[float, float]], list[tuple[float, float]], list[tuple[float, float]]]:
         # Initialise lists for intervals
-        I_in, I_out, I = [], [], []
+        I_in: list[tuple[float, float]] = []
+        I_out: list[tuple[float, float]] = []
+        I: list[tuple[float, float]] = []
         
         # Generate intervals from the roots
         for i in range(len(roots)-1):
@@ -198,7 +203,7 @@ class ReachabilityCalculator:
             x1_end = roots[i+1]
             
             # Save the interval in partition I
-            I.insert(0, [x1_end, x1_start])
+            I.insert(0, (x1_end, x1_start))
             
             # Check the sign just before the end of the interval
             if i < len(roots) - 1:
@@ -214,11 +219,11 @@ class ReachabilityCalculator:
             # If S(x) <= 0
             if interval_sign:
                 # Add to I_in
-                I_in.insert(0, [x1_end, x1_start])
+                I_in.insert(0, (x1_end, x1_start))
             # If S(x) > 0
             else:
                 # Add to I_out
-                I_out.insert(0, [x1_end, x1_start])
+                I_out.insert(0, (x1_end, x1_start))
         return I_in, I_out, I
     
     """
@@ -439,7 +444,7 @@ class ReachabilityCalculator:
 
         return trajectory
         
-    def extend(self, V: Callable[[float], float], boundary: Literal["upper", "lower"], partition: tuple[list, list, list], x_end: tuple[float, float], x_start: tuple[float, float], u: int, e=25e-2, debug: bool = False) -> tuple[set[tuple[float, float]], list[float]]:
+    def extend(self, V: Callable[[float], float], boundary: Literal["upper", "lower"], partition: tuple[list, list, list], x_end: tuple[float, float], x_start: tuple[float, float], u: int, e=25e-2, debug: bool = False) -> tuple[set[tuple[float, float]], list[float], list[tuple[float, float]], list[tuple[float, float]]]:
         """
             TODO: Write method description
             
@@ -456,12 +461,18 @@ class ReachabilityCalculator:
             Returns:
                 Z (set[tuple[float, float]]): The feasible set of points that are reachable from x_start to x_end at extreme trajectories.
                 sigma (list[float]): The list of x1 values corresponding to interior partition points of the boundary set Z.
+                sigma_boundary (list[tuple[float, float]]): The intervals where the boundary Z is determined by the boundary function V.
+                sigma_trajectory (list[tuple[float, float]]): The intervals where the boundary Z is determined by the extreme trajectory.
             """
         # Line : Inputs not defined in the method signature
         I_in, I_out, I = partition
-        if debug:
-            print(f"Intervals in partition I: {I}")
+        if debug: print(f"Intervals in partition I: {I}")
         delta = (-1)**(u+1) * e
+        # The intervals where the boundary Z is determined by the boundary function V
+        sigma_boundary: list[tuple[float, float]] = []
+        # The intervals where the boundary Z is determined by the extreme trajectory
+        sigma_trajectory: list[tuple[float, float]] = []
+        # The list of x1 values corresponding to interior partition points of the boundary set Z
         sigma: list[float] = []
         
         # Line 3: Initialise Z, y, I_start, I_end
@@ -469,6 +480,7 @@ class ReachabilityCalculator:
         Z: set[tuple[float, float]] = set()
         # Initialise y
         y: tuple[float, float] = x_start
+        
         # Find intervals x_start and x_end are in
         I_start = I_end = i = 0
         for interval in I:
@@ -481,7 +493,6 @@ class ReachabilityCalculator:
                 I_end = i
             # Increment i
             i = i + 1
-        
         if debug:
             print("Intervals from x_start to x_end")
             for interval in I[I_start:I_end+1]:
@@ -501,6 +512,8 @@ class ReachabilityCalculator:
         loop_counter = 0
         # Tolerance for floating point comparisons
         tol = 1e-3
+        # TODO: Need to check that y is on the boundary and interval is in I_in before finishing the loop.
+        # If y is not on the boundary, the we need to continue through the intervals until y is on the boundary in an I_in interval or until we reach the end of the intervals.
         # Line 4: Loop though each interval between x_start and x_end inclusive
         for interval in I[I_start:I_end+1]:
             if debug: print(f"4: Interval: {interval[0]:.6f}, {interval[1]:.6f}")
@@ -513,8 +526,10 @@ class ReachabilityCalculator:
                     if (boundary == "upper" and self.is_on_upper_boundary(y, V)) or (boundary == "lower" and self.is_on_lower_boundary(y, V)):
                         if debug:
                             print("7: y on upper boundary") if self.is_on_upper_boundary(y, V) else print("7: y on lower boundary")
-                        # Line 8: Save
-                        sigma.append(y[0])
+                        # Line 8: Save interior partition point y's x1 value to sigma
+                        # If sigma is not empty, then use the last value in sigma to define the interval for sigma_trajectory
+                        if len(sigma) > 0: sigma_trajectory.append((sigma[-1], float(y[0])))
+                        sigma.append(float(y[0]))
                         # Extract the part of boundary within the interval starting from y.
                         V_slice = HelperFunctions.slice(V, [y[0], interval[1]])
                         if V_slice.size == 0:
@@ -565,7 +580,8 @@ class ReachabilityCalculator:
                             x_int = T_I[np.argmin(T_I[:, 0])]
                             if debug: print(f"12: Left most intersection point x_int: {x_int}")
                             # Line 14: Save the intersection point's x1 value to sigma
-                            sigma.append(x_int[0])
+                            sigma_trajectory.append((sigma[-1], float(x_int[0])))
+                            sigma.append(float(x_int[0]))
                             # Line 15: Extract the trajectory from the intersection point to the end of the trajectory. End of trajectory = end of interval (Line 11)
                             T_int = HelperFunctions.slice(T_I, [interval[0], x_int[0]])
                             # Convert from np.array to set
@@ -599,12 +615,13 @@ class ReachabilityCalculator:
                 # Line 20: If interval is in I_out
                 elif interval in I_out:
                     if debug: print("20: In I_out")
-                    # Line 21: 
-                    sigma.append(y[0])
-                    # Line 22: If y is on the upper or lower boundary
+                    # Line 21: If y is on the upper or lower boundary
                     if (boundary == "upper" and self.is_on_upper_boundary(y, V)) or (boundary == "lower" and self.is_on_lower_boundary(y, V)):
-                        if debug:
-                            print("22: y on upper boundary") if self.is_on_upper_boundary(y, V) else print("22: y on lower boundary")
+                        if debug: print("21: y on upper boundary") if self.is_on_upper_boundary(y, V) else print("21: y on lower boundary")
+                        # Line 22: Save the interior partition point y's x1 value to sigma
+                        # If sigma is not empty, then coming from I_in and partition up to now was determined by the boundary
+                        if len(sigma) > 0: sigma_boundary.append((sigma[-1], float(y[0])))
+                        sigma.append(float(y[0]))
                         # Line 23: y = (y1, y2 + delta)
                         y = np.array([y[0], y[1] + delta])
                         if debug: print(f"23: y updated to: {y[0]:.6f}, {y[1]:.6f}")
@@ -659,4 +676,4 @@ class ReachabilityCalculator:
         
         if debug: print("Return Z and sigma")
         # Line 28: Return Z and sigma
-        return Z, sigma
+        return Z, sigma, sigma_boundary, sigma_trajectory

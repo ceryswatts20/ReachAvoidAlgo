@@ -7,7 +7,6 @@ import numpy as np
 from .reach_avoid_set import ReachAvoidSet
 from .reach_avoid_set import HelperFunctions
 
-
 class ReachAvoidAccelerationBoundaries:
     """
     Express reach-avoid and acceleration boundaries in w = s_dot^2.
@@ -40,15 +39,21 @@ class ReachAvoidAccelerationBoundaries:
                 "ReachAvoidSet.compute() must be called before creating "
                 "ReachAvoidAccelerationBoundaries."
             )
+        # Set a small tolerance for numerical comparisons.
         self._tol: float = 1e-12
+        # Set the debug flag for printing debug information.
         self._debug: bool = debug
+        # Extract the simulator and reach calculator from the ReachAvoidSet for use in this class.
         self._simulator = reach_avoid_set.simulator
         self._reach_calc = reach_avoid_set.reach_calc
-        self.interior_partition: dict[str, list[float]] = reach_avoid_set.interior_partition
+        # Extract the interior partitions of Z_u and Z_l to compute the derivatives of H(s) and L(s).
+        self.interior_partition_u: dict[str, list[tuple[float, float]]] = reach_avoid_set.interior_partition_u
+        self.interior_partition_l: dict[str, list[tuple[float, float]]] = reach_avoid_set.interior_partition_l
         # lipschitz_const = float(reach_avoid_set.lipschitz_const)
         # if not np.isfinite(lipschitz_const) or lipschitz_const < 0:
         #     raise ValueError("ReachAvoidSet must provide a finite, non-negative Lipschitz constant.")
         # Convert reach-avoid boundaries from (s, velocity) to (s, w = velocity^2).
+        # Extract the upper and lower reach-avoid set boundaries and convert them to w-space.
         self.w_ras: dict[str, list[tuple[float, float]]] = {
             "H": self._to_w(reach_avoid_set.ras["Z_u"]),
             "L": self._to_w(reach_avoid_set.ras["Z_l"]),
@@ -102,11 +107,19 @@ class ReachAvoidAccelerationBoundaries:
         
         # TODO: Compute the derivate of H(s) and L(s) depending on whether it was formed as part of the VLC or an extreme trajectory. These transistions happen at the interior partition points. The partition alternates between boundary and extereme trajectory segments.
         sigma_u = self.interior_partition["sigma_u"]
+        sigma_boundary_u = self.interior_partition["sigma_u_boundary"]
+        sigma_trajectory_u = self.interior_partition["sigma_u_trajectory"]
         sigma_l = self.interior_partition["sigma_l"]
+        sigma_boundary_l = self.interior_partition["sigma_l_boundary"]
+        sigma_trajectory_l = self.interior_partition["sigma_l_trajectory"]
         
         if self._debug:
             print(f"ReachAvoidAccelerationBoundaries interior partition sigma_u: {sigma_u}")
+            print(f"ReachAvoidAccelerationBoundaries interior partition sigma_boundary_u: {sigma_boundary_u}")
+            print(f"ReachAvoidAccelerationBoundaries interior partition sigma_trajectory_u: {sigma_trajectory_u}")
             print(f"ReachAvoidAccelerationBoundaries interior partition sigma_l: {sigma_l}")
+            print(f"ReachAvoidAccelerationBoundaries interior partition sigma_boundary_l: {sigma_boundary_l}")
+            print(f"ReachAvoidAccelerationBoundaries interior partition sigma_trajectory_l: {sigma_trajectory_l}")
         
         for sigma in sigma_u:
             # If H(s) at the interior partition point is on C_u(x1), then compute the derivative of C_u(x1)^2 from this partition point to the next.
@@ -192,7 +205,7 @@ class ReachAvoidAccelerationBoundaries:
             float: The validated s value.
         """
         s = float(s)
-        # TODO: Do I need this? Why is it breaking when implementing a controller?
+        # If s is NaN, infinity, -infinity or outside the range of [s_min, s_max], raise a ValueError.
         if not np.isfinite(s) or s < self._s_min or s > self._s_max:
             raise ValueError(
                 f"s must be finite and within [{self._s_min}, {self._s_max}]."
@@ -213,14 +226,11 @@ class ReachAvoidAccelerationBoundaries:
             
             Args:
                 s (float): The path position.
-                
-            Raises:
-                ValueError: If s is not finite or outside the range of [s_min, s_max].
             
             Returns:
                 tuple[float, float]: The upper half-line geometric condition (-infinity, H'(s)/2] at s.
             """
-            return self._G_h(s)
+            return self._G_h(self._validate_s(s))
         
     def G_l(self, s: float) -> tuple[float, float]:
         """
@@ -235,7 +245,7 @@ class ReachAvoidAccelerationBoundaries:
         Returns:
             tuple[float, float]: The lower half-line geometric condition [L'(s)/2), infinity) at s.
         """
-        return self._G_l(s)
+        return self._G_l(self._validate_s(s))
 
     def A(self, s: float, w: float, q_s: Callable[[float], NDArray[np.float64]], angle_unit: Literal["degrees", "radians"], path_type: Literal["linear", "quadratic"]) -> tuple[float, float] | None:
         """
@@ -270,16 +280,13 @@ class ReachAvoidAccelerationBoundaries:
     
     def J_l(self, s: float, q_s: Callable[[float], NDArray[np.float64]], angle_unit: Literal["degrees", "radians"], path_type: Literal["linear", "quadratic"]) -> tuple[float, float] | None:
         """
-        Find the lower compatibility interval - A(s, L(s)) intersected with G_l(s)
+        Find the lower compatibility interval - where A(s, L(s)) intersects with G_l(s)
         
         Args:
             s (float): The path position.
             q_s (Callable[[float], NDArray[np.float64]]): Path function that maps a scalar s in [0, 1] to a point in the configuration space. The function should return a numpy array of shape (N_joints, ) representing the configuration at s.
             angle_unit (Literal["degrees", "radians"]): The unit of angles for the path function.
             path_type (Literal["linear", "quadratic"]): The type of path.
-        
-        Raises:
-            ValueError: If s is not finite or outside the range of [s_min, s_max].
         
         Returns:
             tuple[float, float] | None: The lower compatibility interval (l_l, r_l) at s, or None if no feasible acceleration exists.
@@ -296,17 +303,16 @@ class ReachAvoidAccelerationBoundaries:
         
         return HelperFunctions.findIntervalIntersection(self.A(s, L_s, q_s, angle_unit, path_type), self.G_l(s))
 
-    def J_h(self, s: float, q_s: Callable, angle_unit: Literal["degrees", "radians"], path_type: Literal["linear", "quadratic"]) -> tuple[float, float] | None:
+    def J_h(self, s: float, q_s: Callable[[float], NDArray[np.float64]], angle_unit: Literal["degrees", "radians"], path_type: Literal["linear", "quadratic"]) -> tuple[float, float] | None:
         """
-        Find the upper compatibility interval - A(s, H(s)) intersected with G_h(s)
+        Find the upper compatibility interval - where A(s, H(s)) intersects with G_h(s)
         
         Args:
             s (float): The path position.
-            q_s (Callable): The path function.
+            q_s (Callable[[float], NDArray[np.float64]]): Path function that maps a scalar s in [0, 1] to a point in the configuration space. The function should return a numpy array of shape (N_joints, ) representing the configuration at s.
             path_type (Literal["linear", "quadratic"]): The type of path.
-        
-        Raises:
-            ValueError: If s is not finite or outside the range of [s_min, s_max].
+            angle_unit (Literal["degrees", "radians"]): The unit of angles for the path function.
+            path_type (Literal["linear", "quadratic"]): The type of path.
         
         Returns:
             tuple[float, float] | None: The upper compatibility interval (l_h, r_h) at s, or None if no feasible acceleration exists.
@@ -336,11 +342,12 @@ class ReachAvoidAccelerationBoundaries:
             path_type (Literal["linear", "quadratic"]): The type of path.
 
         Raises:
-            ValueError: If s is not finite or outside the range of [s_min, s_max], or if w is not finite or outside the range of [L(s), H(s)].
+            ValueError: If s >= 1, since K(s, w) is defined only for s < 1.
+            ValueError: If w is not finite or outside the range of [L(s), H(s)].
             ValueError: If no feasible controller exists at (s, w) due to empty compatibility intervals.
 
         Returns:
-            tuple[float, float]: The admissible controller values (lower, upper) at (s, w).
+            tuple[float, float]: The admissible controller values (u_lower, u_upper) at (s, w).
         """
         s = self._validate_s(s)
         if s >= 1:

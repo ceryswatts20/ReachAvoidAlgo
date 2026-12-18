@@ -48,7 +48,8 @@ class ReachAvoidSet:
         self._x_d: tuple[float, float] = (0.0, 0.0)
         self._x_a: tuple[float, float] = (0.0, 0.0)
         self.ras: dict[str, list[tuple[float, float]]] | None = None
-        self.interior_partition: dict[str, list[float], list[float]] | None = None
+        self.interior_partition_u: dict[str, list[tuple[float, float]]] | None = None
+        self.interior_partition_l: dict[str, list[tuple[float, float]]] | None = None
         self._C_u_coeffs = None
         self._C_l_coeffs = None
         self.path_type: Literal["linear", "quadratic"] = path_type
@@ -113,7 +114,7 @@ class ReachAvoidSet:
             self.simulator = Simulator(min_tau, max_tau, self._robot_dynamics, self._debug)
 
             # Compute the VLC, V_u and V_l and the boundary functions C_u(x1) and C_l(x1)
-            self._x1_star = np.linspace(0, 1, 101)
+            self._x1_star: NDArray[np.float64] = np.linspace(0, 1, 101)
             self._setup_boundaries()
 
             # Reachability calculator
@@ -191,22 +192,18 @@ class ReachAvoidSet:
         Z_u: set[tuple[float, float]] = set()
         Z_l: set[tuple[float, float]] = set()
         
-        # Line 3: TODO
-        sigma_u: list[float] = [x1]
-        sigma_l: list[float] = [x1]
-        
-        # Line 4: Backward trajectories from top of target set. Array of (x1, x2) pairs.
+        # Line 3: Backward trajectories from top of target set. Array of (x1, x2) pairs.
         T_star_u_arr = self.reach_calc.integrate(x0_u, u=0, events=events, direction="backward")
         # Convert trajectory to a set of tuples of floats for easier set operations
         T_star_u: set[tuple[float, float]] = set(map(tuple, T_star_u_arr))
-        # Line 5: Find the leftmost points in the upper trajectory to determine x_d
+        # Line 4: Find the leftmost points in the upper trajectory to determine x_d
         x_d: tuple[float, float] = min(T_star_u, key=lambda point: point[0])
         self._x_d = x_d
-        # Line 6: Backward trajectories from bottom of target set. Array of (x1, x2) pairs.
+        # Line 5: Backward trajectories from bottom of target set. Array of (x1, x2) pairs.
         T_star_l_arr = self.reach_calc.integrate(x0_l, u=1, events=events, direction="backward")
         # Convert trajectory to a set of tuples of floats for easier set operations
         T_star_l: set[tuple[float, float]] = set(map(tuple, T_star_l_arr))
-        # Line 7: Find the leftmost points in the lower trajectory to determine x_a
+        # Line 6: Find the leftmost points in the lower trajectory to determine x_a
         x_a: tuple[float, float] = min(T_star_l, key=lambda point: point[0])
         self._x_a = x_a
         
@@ -219,33 +216,20 @@ class ReachAvoidSet:
         self._T_star_u_arr = T_star_u_arr
         self._T_star_l_arr = T_star_l_arr
         
-        if False:
-            print(f"Target set X_T: {X_T}")
-            print(f"x_d: {x_d[0]:.6f}, {x_d[1]:.6f}")
-            print(f"x_a: {x_a[0]:.6f}, {x_a[1]:.6f}")
-            
-            # Create the plot and set the labels and title
-            fig, ax = plt.subplots(figsize=(10, 5))
-            ax.set_xlabel("$x_1$")
-            ax.set_ylabel("$x_2$")
-            ax.set_title("Backward Trajectories from Target Set")
-            ax.grid(True)
-            
-            # Target set
-            ax.vlines(X_T[0], X_T[1], X_T[2], colors="orange", label="$\\mathcal{X}_T$")
-            ax.plot(X_T[0], X_T[2], "ko")
-            ax.plot(X_T[0], X_T[1], "ko")
-                
-            # Plot the backward trajectories from the top and bottom of the target set
-            ax.plot(self._T_star_u_arr[:, 0], self._T_star_u_arr[:, 1], "c-", label="$T^*_u$")
-            ax.plot(self._T_star_l_arr[:, 0], self._T_star_l_arr[:, 1], "y-", label="$T^*_l$")
-            ax.plot(*self._x_d, "ks", label="$x_d$")
-            ax.plot(*self._x_a, "k^", label="$x_a$")
-            
-            # Set the legend and show the plot
-            ax.legend()
-            plt.tight_layout()
-            plt.show()
+        # Line 7: TODO
+        # Initialise the interior partition for Z_u and Z_l
+        # sigma_boundary_u are the intervals where Z_u is defined by the upper boundary
+        sigma_boundary_u: list[tuple[float, float]] = []
+        # sigma_trajectory_u are the intervals where Z_u is defined by extreme the trajectory needed to reach the target set
+        sigma_trajectory_u: list[tuple[float, float]] = [(x1, float(x_d[0]))]
+        # sigma_u are the interior partition points for Z_u. The first point is always x1, the x1 value of the target set.
+        sigma_u: list[float] = [x1]
+        # sigma_boundary_l are the intervals where Z_l is defined by the lower boundary
+        sigma_boundary_l: list[tuple[float, float]] = []
+        # sigma_trajectory_l are the intervals where Z_l is defined by the extreme trajectory needed to reach the target set
+        sigma_trajectory_l: list[tuple[float, float]] = [(x1, float(x_a[0]))]
+        # sigma_l are the interior partition points for Z_l. The first point is always x1, the x1 value of the target set.
+        sigma_l: list[float] = [x1]
         
         # Check which boundaries x_a and x_d are on to determine how to construct Z_u and Z_l
         on_lower_a = reach_calc.is_on_lower_boundary(x_a, C_l)
@@ -253,40 +237,58 @@ class ReachAvoidSet:
         on_upper_a = reach_calc.is_on_upper_boundary(x_a, C_u)
         on_upper_d = reach_calc.is_on_upper_boundary(x_d, C_u) 
         
-        # TODO: Believe the x_d and x_a points should be the other way wround for both on upper boundary.
+        # TODO: Believe the x_d and x_a points should be the other way around for both on upper boundary. Implemented. Confirm with Nikos
         # Line 8: If x_a and x_d are both on the lower boundary
         if on_lower_a and on_lower_d:
             if self._debug: print("Both x_a and x_d are on the lower boundary.")
             # Line 9: Z_l = T_star_l and extended trajectory
-            Z_l, sigma_extend = T_star_l.union(reach_calc.extend(C_l, "lower", I_lower, x_d, x_a, u=1, debug=self._debug))
+            Z_l, sigma_extend, sigma_boundary, sigma_trajectory = T_star_l.union(reach_calc.extend(C_l, "lower", I_lower, x_d, x_a, u=1, debug=self._debug))
             # Line 10: 
             sigma_l.extend(sigma_extend)
+            # The final interior partition point is always 0.
+            sigma_l.append(0.0)
+            sigma_boundary_l.extend(sigma_boundary)
+            # The final interior parition is always defined by the boundary function when extend is called.
+            sigma_boundary_l.append((sigma_l[-2], sigma_l[-1]))
+            sigma_trajectory_l.extend(sigma_trajectory)
             # Line 11
             Z_u = T_star_u
             # Line 12:
             sigma_u.append(float(x_d[0]))
+            sigma_u.append(0.0)
         # Line 13: If x_a and x_d are both on the upper boundary
         elif on_upper_a and on_upper_d:
             if self._debug: print("Both x_a and x_d are on the upper boundary.")
             # Line 14: Z_u = T_star_u and extended trajectory
-            Z, sigma_extend = reach_calc.extend(C_u, "upper", I_upper, x_a, x_d, u=0, debug=self._debug)
+            Z, sigma_extend, sigma_boundary, sigma_trajectory = reach_calc.extend(C_u, "upper", I_upper, x_a, x_d, u=0, debug=self._debug)
             Z_u = T_star_u.union(Z)
             # Line 15:
             sigma_u.extend(sigma_extend)
+            sigma_u.append(0.0)
+            sigma_boundary_u.extend(sigma_boundary)
+            # The final interior parition is always defined by the boundary function when extend is called.
+            sigma_boundary_u.append((sigma_u[-2], sigma_u[-1]))
+            sigma_trajectory_u.extend(sigma_trajectory)
             # Line 16
             Z_l = T_star_l
             # Line 17: 
             sigma_l.append(float(x_a[0]))
+            sigma_l.append(0.0)
         else:
             if self._debug: print("x_a and x_d are on different boundaries.")
             # Line 19: If x_a is on the lower boundary
             if on_lower_a:
                 if self._debug: print("x_a is on the lower boundary.")
                 # Line 20: Z_l = T_star_l and extended trajectory
-                Z, sigma_extend = reach_calc.extend(C_l, "lower", I_lower, [0, 0], x_a, u=1, debug=self._debug)
+                Z, sigma_extend, sigma_boundary, sigma_trajectory = reach_calc.extend(C_l, "lower", I_lower, [0, 0], x_a, u=1, debug=self._debug)
                 Z_l = T_star_l.union(Z)
                 # Line 21:
                 sigma_l.extend(sigma_extend)
+                sigma_l.append(0.0)
+                sigma_boundary_l.extend(sigma_boundary)
+                # The final interior parition is always defined by the boundary function when extend is called.
+                sigma_boundary_l.append((sigma_l[-2], sigma_l[-1])) 
+                sigma_trajectory_l.extend(sigma_trajectory)
             else:
                 if self._debug: print("x_a is not on the lower boundary.")
                 # Line 23
@@ -298,10 +300,15 @@ class ReachAvoidSet:
             if on_upper_d:
                 if self._debug: print("x_d is on the upper boundary.")
                 # Line 26: Z_u = T_star_u and extended trajectory
-                Z, sigma_extend = reach_calc.extend(C_u, "upper", I_upper, [0, 0], x_d, u=0, debug=self._debug)
+                Z, sigma_extend, sigma_boundary, sigma_trajectory = reach_calc.extend(C_u, "upper", I_upper, [0, 0], x_d, u=0, debug=self._debug)
                 Z_u = T_star_u.union(Z)
                 # Line 27:
                 sigma_u.extend(sigma_extend)
+                sigma_u.append(0.0)
+                sigma_boundary_u.extend(sigma_boundary)
+                # The final interior parition is always defined by the boundary function when extend is called.
+                sigma_boundary_u.append((sigma_u[-2], sigma_u[-1]))
+                sigma_trajectory_u.extend(sigma_trajectory)
             else:
                 if self._debug: print("x_d is not on the upper boundary.")
                 # Line 29
@@ -315,7 +322,8 @@ class ReachAvoidSet:
         if self._debug:
             print(f"Z_u[0]: ({float(Z_u[0][0])}, {float(Z_u[0][1])}) \t Z_u[-1]: ({float(Z_u[-1][0])}, {float(Z_u[-1][1])})")
             print(f"Z_l[0]: ({float(Z_l[0][0])}, {float(Z_l[0][1])}) \t Z_l[-1]: ({float(Z_l[-1][0])}, {float(Z_l[-1][1])})")
-            print(f"sigma_u: {sigma_u} \t sigma_l: {sigma_l}")
+            print(f"sigma_u: {sigma_u} \n sigma_boundary_u: {sigma_boundary_u} \n sigma_u_trajectory: {sigma_trajectory_u}")
+            print(f"sigma_l: {sigma_l} \n sigma_boundary_l: {sigma_boundary_l} \n sigma_trajectory_l: {sigma_trajectory_l}")
             
         # Store the reach-avoid set.
         self.ras = {
@@ -323,9 +331,15 @@ class ReachAvoidSet:
             'Z_l': Z_l
         }
         # Store the interior partition
-        self.interior_partition = {
+        self.interior_partition_u = {
             'sigma_u': sigma_u, 
-            'sigma_l': sigma_l
+            'sigma_u_boundary': sigma_boundary_u,
+            'sigma_u_trajectory': sigma_trajectory_u
+        }
+        self.interior_partition_l = {
+            'sigma_l': sigma_l,
+            'sigma_l_boundary': sigma_boundary_l,
+            'sigma_l_trajectory': sigma_trajectory_l
         }
         
         # Line 22: Return the reach-avoid set as a dictionary with keys 'Z_u' and 'Z_l' for the upper and lower reach-avoid sets boundaries respectively. Stored as lists of tuples containing (x1, x2) pairs.
