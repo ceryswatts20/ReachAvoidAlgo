@@ -1,8 +1,31 @@
 from typing import Callable
 from numpy.typing import NDArray
+from pathlib import Path
+
 import numpy as np
 
-def load_parameters_from_file(filepath):
+def load_parameters_from_file(filepath: Path) -> tuple[str, NDArray[np.float64], NDArray[np.float64], NDArray[np.float64], NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
+    """
+    Load system parameters from a text file.
+    
+    Args:
+        filepath (Path): Path to the text file containing parameters.
+        
+    Returns:
+        tuple: A tuple containing the following parameters:
+            - robot_type (str): The type of robot.
+            - m (np.ndarray): 2 DOF link masses.
+            - L (np.ndarray): 2 DOF link lengths.
+            - q_start_rad (np.ndarray): Path start point in radians.
+            - q_end_rad (np.ndarray): Path end point in radians.
+            - min_tau (np.ndarray): Minimum joint torques.
+            - max_tau (np.ndarray): Maximum joint torques.
+    
+    Raises:
+        FileNotFoundError: If the specified file does not exist.
+        ValueError: If required parameters are missing or cannot be parsed correctly.
+    """
+    
     # Dictionary to hold extracted parameters
     parameters = {}
     current_key = None
@@ -47,11 +70,11 @@ def load_parameters_from_file(filepath):
                             parameters[current_key] = line
                         elif current_key_info and current_key_info["type"] == "float_array":
                             # For float arrays, convert and store
-                            values = np.array([float(val.strip()) for val in line.split(',')])
+                            values: NDArray[np.float64] = np.array([float(val.strip()) for val in line.split(',')])
                             parameters[current_key] = values
                         else:
                             # Fallback if type isn't specified, assume float_array
-                            values = np.array([float(val.strip()) for val in line.split(',')])
+                            values: NDArray[np.float64] = np.array([float(val.strip()) for val in line.split(',')])
                             parameters[current_key] = values
 
                         # Reset current key state after successfully parsing
@@ -70,16 +93,17 @@ def load_parameters_from_file(filepath):
             if key not in parameters:
                 raise ValueError(f"Missing required parameter: '{key}' in '{filepath}'")
         
-        robot_type = parameters["robot_type"]
-        m = parameters["m"]
-        L = parameters["L"]
+        robot_type: str = parameters["robot_type"]
+        m: NDArray[np.float64] = parameters["m"]
+        L: NDArray[np.float64] = parameters["L"]
+        min_tau: NDArray[np.float64] = parameters["min_torques"]
+        max_tau: NDArray[np.float64] = parameters["max_torques"]
         # Convert degrees to radians for joint angles
-        q_start_rad = np.deg2rad(parameters["q_start_deg"])
-        q_end_rad = np.deg2rad(parameters["q_end_deg"])
-        min_tau = parameters["min_torques"]
-        max_tau = parameters["max_torques"]
+        q_start_rad: NDArray[np.float64] = np.deg2rad(parameters["q_start_deg"])
+        q_end_rad: NDArray[np.float64] = np.deg2rad(parameters["q_end_deg"])
 
         return robot_type, m, L, q_start_rad, q_end_rad, min_tau, max_tau
+    
     except FileNotFoundError:
         print(f"Error: The file '{filepath}' was not found. Please ensure it exists.")
         raise
@@ -87,17 +111,18 @@ def load_parameters_from_file(filepath):
         print(f"An error occurred while loading parameters: {e}")
         raise
 
-
-"""
-    Extract a set of values from either a list of states or a function over a specified interval.
+def slice(states: NDArray[np.float64] | Callable[[float], float] | set[tuple[float, float]], interval: list[float]) -> NDArray[np.float64]:
+    """
+    Extract a set of values from either a list of states or a function, over a specified interval.
     
-    Args:
-        states (2D array or function): Either a 2D numpy array of states (each row is a state with two components) or a function that takes a numpy array of x1 values and returns corresponding x2 values.
+    Args: 
+        states (NDArray[np.float64] | Callable[[float], float] | set[tuple[float, float]]):
         interval (list): A list with two elements [x_end, x_start] defining the interval to slice.
     
-    Returns:  
-"""
-def slice(states, interval: list):
+    Returns:
+        2D array: A numpy array of states that fall within the specified interval.
+    """
+    
     # Extract interval bounds
     x_end, x_start = interval
     
@@ -152,17 +177,18 @@ def slice(states, interval: list):
         # Return the subset of points whose x1 is within the interval as a set
         return arr[mask]
     else:
-        raise ValueError("The 'states' parameter must be either a list or a function.")
+        raise ValueError("The 'states' parameter must be either an array, function or set.")
     
     
-def is_lipschitz_continuous(q_s: Callable[[float], NDArray[np.float64]], num_samples: int=1000, diff_h: float=1e-6) -> tuple[bool, float | None]:
+def is_lipschitz_continuous(func: Callable[[float], NDArray[np.float64] | float], s: tuple[float, float]=(0, 1), num_samples: int=1000, diff_h: float=1e-6) -> tuple[bool, float | None]:
     """
-    Numerically checks if a path q(s) is Lipschitz continuous for s = [0, 1] and returns the Lipschitz constant if found.
+    Numerically checks if a function is Lipschitz continuous for s = [0, 1] and returns the Lipschitz constant if found.
     Assumes the path itself is continuously differentiable.
     The method finds the supremum of the norm of the path derivative over the interval by sampling. If this supremum is finite, the path is Lipschitz continuous.
 
     Args:
-        q_s (callable): A function that takes a scalar and returns a NumPy array (the joint configuration vector)
+        func (Callable[[float], NDArray[np.float64]]): A function, such as a path or boundary, that takes a s = [0, 1] and returns a NumPy array or float e.g (q1, ..., qn), x2, x2^2, u, etc.
+        s (tuple[float, float]): The interval over which to check Lipschitz continuity. Default is (0, 1).
         num_samples (int): The number of samples to take within the interval to approximate the maximum of the derivative's norm.
         diff_h (float): Step size for numerical derivative approximation.
         tolerance (float): Tolerance for comparing values (e.g., if a derivative appears unbounded due to numerical instability).
@@ -175,29 +201,30 @@ def is_lipschitz_continuous(q_s: Callable[[float], NDArray[np.float64]], num_sam
     if num_samples < 2:
         raise ValueError("num_samples must be at least 2.")
 
-    # Numerical Derivative Function for q(s)
-    # Computes q'(s) using central difference
-    def dq_ds(s_val):
-        q_plus_h = q_s(s_val + diff_h)
-        q_minus_h = q_s(s_val - diff_h)
-        return (q_plus_h - q_minus_h) / (2 * diff_h)
+    # Numerical Derivative Function for func(s) using central difference
+    def df_ds(s_val: float) -> NDArray[np.float64] | float:
+        f_plus_h = func(s_val + diff_h)
+        f_minus_h = func(s_val - diff_h)
+        return (f_plus_h - f_minus_h) / (2 * diff_h)
     
-
+    
+    # Arbitrary large number to catch potential "infinity"
+    tol = 1e12
     # Sample the interval to find the maximum derivative norm
-    s_values = np.linspace(0, 1, num_samples)
+    s_values = np.linspace(s[0], s[1], num_samples)
     norms = []
 
     for s in s_values:
         try:
             # Calculate the Euclidean (L2) norm of the derivative vector
-            norm_val = np.linalg.norm(dq_ds(s))
+            norm_val = np.linalg.norm(df_ds(s))
             norms.append(norm_val)
 
-            # Exit iff a very large value is encountered, suggesting unboundedness
-            if norm_val > 1e12: # Arbitrary large number to catch potential "infinity"
+            # Exit if a very large value is encountered, suggesting unboundedness
+            if norm_val > tol:
                 return False, None
         except Exception as e:
-            print(f"Error evaluating path at s={s}: {e}")
+            print(f"Error evaluating path at s={s}: {e}. Path may not be Lipschitz continuous.")
             # If the derivative function fails, we can't guarantee Lipschitz
             return False, None
 
@@ -209,22 +236,22 @@ def is_lipschitz_continuous(q_s: Callable[[float], NDArray[np.float64]], num_sam
     lipschitz_constant: float = np.max(norms)
 
     # If the max norm is extremely large, it's numerically effectively unbounded
-    if lipschitz_constant > 1e10: # Arbitrary threshold for practical "unboundedness"
+    if lipschitz_constant > tol:
         return False, None
 
     return True, lipschitz_constant
 
 def basicController(t, x: NDArray[np.float64], Zu: Callable[[float], float], Zl: Callable[[float], float]) -> float:
         """
-        Compute blending factor y(x) ∈ [0, 1].
+        Compute the blending factor y(x) ∈ [0, 1].
 
-        y=1 drives the system toward the lower boundary (max accel),
-        y=0 drives it toward the upper boundary (max decel).
+        y=1 drives the system toward the lower boundary (max accel, U),
+        y=0 drives it toward the upper boundary (max decel, L).
 
         Args:
-            x: Current state [x1, x2].
-            Zu (Callable): Upper boundary function.
-            Zl (Callable): Lower boundary function.
+            x (NDArray[np.float64]): Current state [x1, x2].
+            Zu (Callable[[float], float]): Upper boundary function.
+            Zl (Callable[[float], float]): Lower boundary function.
 
         Returns:
             float: Blending factor y(x) ∈ [0, 1].
@@ -256,26 +283,28 @@ def findIntervalIntersection(interval_a: tuple[float, float] | None, interval_b:
         """
         if interval_a is None:
             return None
+        # Find the maximum of the lower bound
         lower = max(interval_a[0], interval_b[0])
+        # Find the minimum of the upper bound
         upper = min(interval_a[1], interval_b[1])
         
+        # Return the intersection if it exists, otherwise return None
         return (lower, upper) if lower <= upper else None
-    
 
-def findIntervalEndpoints(intervals: list[tuple[float, float] | None]) -> tuple[np.ndarray, np.ndarray]:
+def findIntervalEndpoints(intervals: list[tuple[float, float] | None]) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
     """
-    Helper function to extract the lower and upper endpoints of intervals, handling None values.
+    Find the lower and upper bounds of the a list of intervals, handling None values by returning NaN for those intervals.
     
     Args:
         intervals (list[tuple[float, float] | None]): A list of intervals, where each interval is a tuple (lower, upper) or None.
         
     Returns:
-        tuple[np.ndarray, np.ndarray]: Two numpy arrays containing the lower and upper endpoints of the intervals. 
-    
-    If an interval is None, its corresponding endpoints will be NaN.
-
+        tuple[NDArray[np.float64], NDArray[np.float64]]: Two numpy arrays containing the lower and upper endpoints of the each interval in the list, i.e list of (x2_lower, x2_upper)
     """
+    # Extract the lower bound of each interval in the list, replacing None with NaN
     low = np.array([item[0] if item is not None else np.nan for item in intervals])
+    # Extract the upper bound of each interval in the list, replacing None with NaN
     high = np.array([item[1] if item is not None else np.nan for item in intervals])
     
+    # Return the lower and upper bounds as two separate numpy arrays
     return low, high

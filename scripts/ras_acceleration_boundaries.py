@@ -8,6 +8,7 @@ from reach_avoid.acceleration_boundaries import ReachAvoidAccelerationBoundaries
 from reach_avoid import helper_functions as HelperFunctions
 
 PARAMETERS_FILE = Path(__file__).resolve().parents[1] / "data" / "parameters.txt"
+
 if __name__ == "__main__":
     q_start = np.array([0, 0])
     q_end = np.array([150, 90])

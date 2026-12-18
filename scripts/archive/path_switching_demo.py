@@ -6,6 +6,7 @@ from reach_avoid.path_switching import PathSwitching
 from reach_avoid.reach_avoid_set import ReachAvoidSet
 
 PARAMETERS_FILE = Path(__file__).resolve().parents[2] / "data" / "parameters.txt"
+
 if __name__ == "__main__":
     try:
         # Given paths

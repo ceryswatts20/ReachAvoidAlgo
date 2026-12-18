@@ -1,5 +1,6 @@
 import numpy as np
 from reach_avoid.switched_path_planner import SwitchedPathPlanner
+
 if __name__ == "__main__":
     try:
         qA_start = np.array([0, 0])
